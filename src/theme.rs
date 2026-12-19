@@ -1,4 +1,4 @@
-//! 浅色（清爽纯白）与深色（石墨深炭）主题调色板，严格对齐 EcoPaste 风格与 `wawlove` 审美护栏。
+//! 原版 EcoPaste v0.5.0（Ant Design 5 `defaultAlgorithm` / `darkAlgorithm`）1:1 视觉调色板。
 
 use windows::Win32::{
     Foundation::COLORREF,
@@ -40,14 +40,16 @@ pub struct ThemePalette {
     pub window_border: D2D1_COLOR_F,
     pub divider: D2D1_COLOR_F,
 
-    // 卡片表面与边框
+    // 卡片表面与边框（严格对齐 EcoPaste `antd-input` / `antd-input-focus`）
     pub card_bg: D2D1_COLOR_F,
     pub card_hover: D2D1_COLOR_F,
     pub card_border: D2D1_COLOR_F,
+    pub card_hover_border: D2D1_COLOR_F,
     pub card_selected_border: D2D1_COLOR_F,
     pub card_selected_bg: D2D1_COLOR_F,
+    pub focus_ring: D2D1_COLOR_F,
 
-    // 克制主点缀色（EcoPaste 翡翠青，禁用霓虹蓝紫）
+    // Ant Design 5 主蓝色（`--ant-blue` / `--ant-blue-5`）
     pub accent: D2D1_COLOR_F,
     pub accent_hover: D2D1_COLOR_F,
     pub accent_soft_bg: D2D1_COLOR_F,
@@ -102,123 +104,127 @@ pub struct ThemePalette {
 }
 
 impl ThemePalette {
-    /// 浅色主题：清爽纯白纸感 + 柔和冷灰画布 + 翡翠青克制点缀。
+    /// 浅色主题：1:1 复刻原版 EcoPaste v0.5.0（Ant Design 5 defaultAlgorithm 纯白 + `#1677FF` 蓝）。
     pub const fn light() -> Self {
         Self {
             is_dark: false,
-            window_bg: rgb(0xF6, 0xF7, 0xF9),
-            window_border: rgb(0xDC, 0xE0, 0xE6),
-            divider: rgb(0xE8, 0xEA, 0xEE),
+            window_bg: rgb(0xFF, 0xFF, 0xFF),
+            window_border: rgb(0xD9, 0xD9, 0xD9),
+            divider: rgb(0xF0, 0xF0, 0xF0),
 
             card_bg: rgb(0xFF, 0xFF, 0xFF),
-            card_hover: rgb(0xFB, 0xFD, 0xFF),
-            card_border: rgb(0xE6, 0xE8, 0xEC),
-            card_selected_border: rgb(0x18, 0x86, 0x6C),
-            card_selected_bg: rgb(0xF7, 0xFC, 0xFA),
+            card_hover: rgb(0xFF, 0xFF, 0xFF),
+            card_border: rgb(0xF0, 0xF0, 0xF0),
+            card_hover_border: rgb(0x40, 0x96, 0xFF),
+            card_selected_border: rgb(0x16, 0x77, 0xFF),
+            card_selected_bg: rgb(0xFF, 0xFF, 0xFF),
+            focus_ring: rgba(0x05, 0x91, 0xFF, 0.14),
 
-            accent: rgb(0x18, 0x86, 0x6C),
-            accent_hover: rgb(0x13, 0x72, 0x5B),
-            accent_soft_bg: rgb(0xE8, 0xF5, 0xF1),
+            accent: rgb(0x16, 0x77, 0xFF),
+            accent_hover: rgb(0x40, 0x96, 0xFF),
+            accent_soft_bg: rgb(0xE6, 0xF4, 0xFF),
             accent_text_on_fill: rgb(0xFF, 0xFF, 0xFF),
 
-            favorite: rgb(0xE5, 0x94, 0x00),
-            danger: rgb(0xD9, 0x48, 0x48),
-            danger_hover: rgb(0xC2, 0x39, 0x39),
-            danger_soft_bg: rgb(0xFD, 0xEE, 0xEE),
+            favorite: rgb(0xFA, 0xAD, 0x14),
+            danger: rgb(0xFF, 0x4D, 0x4F),
+            danger_hover: rgb(0xFF, 0x78, 0x75),
+            danger_soft_bg: rgb(0xFF, 0xF2, 0xF0),
 
-            text_primary: rgb(0x1A, 0x1D, 0x21),
-            text_secondary: rgb(0x60, 0x67, 0x70),
-            text_muted: rgb(0x7E, 0x86, 0x92),
+            text_primary: rgba(0x00, 0x00, 0x00, 0.88),
+            text_secondary: rgba(0x00, 0x00, 0x00, 0.65),
+            text_muted: rgba(0x00, 0x00, 0x00, 0.45),
 
             search_bg: rgb(0xFF, 0xFF, 0xFF),
-            search_border: rgb(0xDD, 0xE1, 0xE7),
-            search_focus_border: rgb(0x18, 0x86, 0x6C),
-            pill_hover_bg: rgb(0xEA, 0xED, 0xF2),
-            pill_subtle_bg: rgb(0xEF, 0xF1, 0xF5),
-            badge_bg: rgb(0xF1, 0xF3, 0xF6),
+            search_border: rgb(0xD9, 0xD9, 0xD9),
+            search_focus_border: rgb(0x16, 0x77, 0xFF),
+            pill_hover_bg: rgba(0x00, 0x00, 0x00, 0.06),
+            pill_subtle_bg: rgb(0xF5, 0xF5, 0xF5),
+            badge_bg: rgb(0xF5, 0xF5, 0xF5),
 
-            scrollbar_thumb: rgba(0xC8, 0xCD, 0xD6, 0.88),
-            scrollbar_thumb_hover: rgba(0x9A, 0xA3, 0xB2, 0.95),
+            scrollbar_thumb: rgba(0x00, 0x00, 0x00, 0.22),
+            scrollbar_thumb_hover: rgba(0x00, 0x00, 0x00, 0.42),
 
-            checker_a: rgb(0xF3, 0xF4, 0xF6),
-            checker_b: rgb(0xE6, 0xE8, 0xEC),
-            image_border: rgb(0xE4, 0xE7, 0xEC),
+            checker_a: rgb(0xF5, 0xF5, 0xF5),
+            checker_b: rgb(0xE8, 0xE8, 0xE8),
+            image_border: rgb(0xF0, 0xF0, 0xF0),
 
-            overlay_scrim: rgba(0x12, 0x16, 0x1C, 0.44),
+            overlay_scrim: rgba(0x00, 0x00, 0x00, 0.45),
             surface_elevated: rgb(0xFF, 0xFF, 0xFF),
-            surface_section: rgb(0xF8, 0xF9, 0xFB),
-            toast_bg: rgba(0x1E, 0x22, 0x29, 0.94),
+            surface_section: rgb(0xFA, 0xFA, 0xFA),
+            toast_bg: rgba(0x00, 0x00, 0x00, 0.82),
             toast_text: rgb(0xFF, 0xFF, 0xFF),
 
-            toggle_track_off: rgb(0xCF, 0xD5, 0xDE),
-            toggle_track_off_hover: rgb(0xB8, 0xC1, 0xCE),
+            toggle_track_off: rgba(0x00, 0x00, 0x00, 0.25),
+            toggle_track_off_hover: rgba(0x00, 0x00, 0x00, 0.45),
             toggle_knob: rgb(0xFF, 0xFF, 0xFF),
 
             edit_bg_colorref: colorref(0xFF, 0xFF, 0xFF),
-            edit_text_colorref: colorref(0x1A, 0x1D, 0x21),
-            text_muted_colorref: colorref(0x7E, 0x86, 0x92),
-            modal_edit_bg_colorref: colorref(0xF8, 0xF9, 0xFB),
-            window_bg_colorref: colorref(0xF6, 0xF7, 0xF9),
+            edit_text_colorref: colorref(0x1F, 0x1F, 0x1F),
+            text_muted_colorref: colorref(0x8C, 0x8C, 0x8C),
+            modal_edit_bg_colorref: colorref(0xFF, 0xFF, 0xFF),
+            window_bg_colorref: colorref(0xFF, 0xFF, 0xFF),
         }
     }
 
-    /// 深色主题：克制石墨深炭 + 柔化翡翠青点缀（杜绝暗蓝霓虹味）。
+    /// 深色主题：1:1 复刻原版 EcoPaste v0.5.0（Ant Design 5 darkAlgorithm `#141414` + `#1668DC`）。
     pub const fn dark() -> Self {
         Self {
             is_dark: true,
-            window_bg: rgb(0x18, 0x1A, 0x1E),
-            window_border: rgb(0x31, 0x36, 0x40),
-            divider: rgb(0x2A, 0x2F, 0x38),
+            window_bg: rgb(0x14, 0x14, 0x14),
+            window_border: rgb(0x42, 0x42, 0x42),
+            divider: rgb(0x30, 0x30, 0x30),
 
-            card_bg: rgb(0x21, 0x24, 0x2A),
-            card_hover: rgb(0x28, 0x2C, 0x34),
-            card_border: rgb(0x2F, 0x34, 0x3D),
-            card_selected_border: rgb(0x2C, 0xA5, 0x87),
-            card_selected_bg: rgb(0x22, 0x2B, 0x2A),
+            card_bg: rgb(0x14, 0x14, 0x14),
+            card_hover: rgb(0x14, 0x14, 0x14),
+            card_border: rgb(0x30, 0x30, 0x30),
+            card_hover_border: rgb(0x3C, 0x89, 0xE8),
+            card_selected_border: rgb(0x16, 0x68, 0xDC),
+            card_selected_bg: rgb(0x14, 0x14, 0x14),
+            focus_ring: rgba(0x00, 0x3C, 0xB4, 0.28),
 
-            accent: rgb(0x2C, 0xA5, 0x87),
-            accent_hover: rgb(0x35, 0xB8, 0x97),
-            accent_soft_bg: rgb(0x1D, 0x35, 0x2E),
+            accent: rgb(0x16, 0x68, 0xDC),
+            accent_hover: rgb(0x3C, 0x89, 0xE8),
+            accent_soft_bg: rgb(0x11, 0x1A, 0x2C),
             accent_text_on_fill: rgb(0xFF, 0xFF, 0xFF),
 
-            favorite: rgb(0xF0, 0xB4, 0x29),
-            danger: rgb(0xE8, 0x68, 0x68),
-            danger_hover: rgb(0xF0, 0x7D, 0x7D),
-            danger_soft_bg: rgb(0x3A, 0x22, 0x26),
+            favorite: rgb(0xD8, 0x96, 0x14),
+            danger: rgb(0xDC, 0x44, 0x46),
+            danger_hover: rgb(0xE8, 0x6E, 0x6B),
+            danger_soft_bg: rgb(0x2A, 0x12, 0x15),
 
-            text_primary: rgb(0xEA, 0xEC, 0xEF),
-            text_secondary: rgb(0xA0, 0xA7, 0xB4),
-            text_muted: rgb(0x88, 0x90, 0x9E),
+            text_primary: rgba(0xFF, 0xFF, 0xFF, 0.85),
+            text_secondary: rgba(0xFF, 0xFF, 0xFF, 0.65),
+            text_muted: rgba(0xFF, 0xFF, 0xFF, 0.45),
 
-            search_bg: rgb(0x22, 0x25, 0x2C),
-            search_border: rgb(0x33, 0x39, 0x44),
-            search_focus_border: rgb(0x2C, 0xA5, 0x87),
-            pill_hover_bg: rgb(0x2D, 0x32, 0x3C),
-            pill_subtle_bg: rgb(0x29, 0x2D, 0x36),
-            badge_bg: rgb(0x2A, 0x2E, 0x37),
+            search_bg: rgb(0x14, 0x14, 0x14),
+            search_border: rgb(0x42, 0x42, 0x42),
+            search_focus_border: rgb(0x16, 0x68, 0xDC),
+            pill_hover_bg: rgba(0xFF, 0xFF, 0xFF, 0.08),
+            pill_subtle_bg: rgb(0x1F, 0x1F, 0x1F),
+            badge_bg: rgb(0x1F, 0x1F, 0x1F),
 
-            scrollbar_thumb: rgba(0x43, 0x4A, 0x57, 0.88),
-            scrollbar_thumb_hover: rgba(0x5A, 0x63, 0x73, 0.96),
+            scrollbar_thumb: rgba(0xFF, 0xFF, 0xFF, 0.25),
+            scrollbar_thumb_hover: rgba(0xFF, 0xFF, 0xFF, 0.45),
 
-            checker_a: rgb(0x26, 0x2A, 0x32),
-            checker_b: rgb(0x1E, 0x21, 0x27),
-            image_border: rgb(0x32, 0x38, 0x42),
+            checker_a: rgb(0x26, 0x26, 0x26),
+            checker_b: rgb(0x1A, 0x1A, 0x1A),
+            image_border: rgb(0x30, 0x30, 0x30),
 
-            overlay_scrim: rgba(0x09, 0x0B, 0x0E, 0.62),
-            surface_elevated: rgb(0x23, 0x27, 0x2E),
-            surface_section: rgb(0x1D, 0x20, 0x26),
-            toast_bg: rgba(0x30, 0x36, 0x42, 0.96),
-            toast_text: rgb(0xF2, 0xF4, 0xF8),
+            overlay_scrim: rgba(0x00, 0x00, 0x00, 0.60),
+            surface_elevated: rgb(0x1F, 0x1F, 0x1F),
+            surface_section: rgb(0x19, 0x19, 0x19),
+            toast_bg: rgba(0x30, 0x30, 0x30, 0.94),
+            toast_text: rgb(0xFF, 0xFF, 0xFF),
 
-            toggle_track_off: rgb(0x3E, 0x45, 0x52),
-            toggle_track_off_hover: rgb(0x4E, 0x57, 0x67),
-            toggle_knob: rgb(0xF0, 0xF2, 0xF5),
+            toggle_track_off: rgba(0xFF, 0xFF, 0xFF, 0.25),
+            toggle_track_off_hover: rgba(0xFF, 0xFF, 0xFF, 0.45),
+            toggle_knob: rgb(0xFF, 0xFF, 0xFF),
 
-            edit_bg_colorref: colorref(0x22, 0x25, 0x2C),
-            edit_text_colorref: colorref(0xEA, 0xEC, 0xEF),
-            text_muted_colorref: colorref(0x88, 0x90, 0x9E),
-            modal_edit_bg_colorref: colorref(0x1D, 0x20, 0x26),
-            window_bg_colorref: colorref(0x18, 0x1A, 0x1E),
+            edit_bg_colorref: colorref(0x14, 0x14, 0x14),
+            edit_text_colorref: colorref(0xD9, 0xD9, 0xD9),
+            text_muted_colorref: colorref(0x73, 0x73, 0x73),
+            modal_edit_bg_colorref: colorref(0x14, 0x14, 0x14),
+            window_bg_colorref: colorref(0x14, 0x14, 0x14),
         }
     }
 

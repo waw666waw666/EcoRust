@@ -92,7 +92,7 @@ use crate::{
     ocr,
     theme::ThemePalette,
     ui::{
-        layout::{compute_modal_layout, RectF, RESIZE_BORDER_DIP},
+        layout::{compute_modal_layout, RectF, LIST_RIGHT_RESIZE_BORDER_DIP, RESIZE_BORDER_DIP},
         lightbox::LightboxState,
         renderer::D2dRenderer,
         CursorKind, NoteEditorState, UiCommand, UiState,
@@ -117,6 +117,7 @@ const WM_USER_OCR_DONE: u32 = WM_APP + 5;
 const WM_USER_EDIT_KEY: u32 = WM_APP + 6;
 const WM_USER_EDIT_FOCUS: u32 = WM_APP + 7;
 const WM_USER_NOTE_KEY: u32 = WM_APP + 8;
+const WM_USER_EDIT_HOVER: u32 = WM_APP + 9;
 
 const TIMER_IDLE_RECLAIM: usize = 1;
 const TIMER_TOAST: usize = 2;
@@ -226,7 +227,7 @@ impl Drop for GdiResources {
 }
 
 unsafe fn create_ui_font(dpi: u32, font_scale: f32) -> HFONT {
-    let px = -((13.0 * font_scale.clamp(0.85, 1.35) * (dpi as f32) / 96.0).round() as i32);
+    let px = -((12.5 * font_scale.clamp(0.85, 1.35) * (dpi as f32) / 96.0).round() as i32);
     CreateFontW(
         px,
         0,
@@ -332,6 +333,7 @@ struct AppWindow {
     suppress_edit_change: Cell<bool>,
     search_ime_composing: Cell<bool>,
     note_ime_composing: Cell<bool>,
+    search_edit_tracking: Cell<bool>,
     placeholder_colorref: Cell<COLORREF>,
     cleaned_up: Cell<bool>,
     screenshot_error: RefCell<Option<String>>,
@@ -480,6 +482,7 @@ pub fn run(paths: AppPaths, mut cfg: AppConfig, opts: RunOptions) -> Result<(), 
         suppress_edit_change: Cell::new(false),
         search_ime_composing: Cell::new(false),
         note_ime_composing: Cell::new(false),
+        search_edit_tracking: Cell::new(false),
         placeholder_colorref: Cell::new(placeholder_colorref),
         cleaned_up: Cell::new(false),
         screenshot_error: RefCell::new(None),
@@ -716,10 +719,10 @@ impl AppState {
             return;
         }
         let targets = self.state.visible_image_targets(&self.cfg);
-        let body_w_dip = (self.state.viewport_w - 52.0).max(240.0);
-        let body_h_dip = (self.cfg.card_thumb_height as f32) + 5.0;
-        let max_w = (dip_to_px(body_w_dip, self.dpi) as u32).clamp(260, 1280);
-        let max_h = (dip_to_px(body_h_dip, self.dpi) as u32).clamp(120, 720);
+        let body_w_dip = (self.state.viewport_w - 36.0).max(200.0);
+        let body_h_dip = ((self.cfg.card_thumb_height.clamp(120, 240) as f32) - 34.0).max(86.0);
+        let max_w = (dip_to_px(body_w_dip, self.dpi) as u32).clamp(240, 1280);
+        let max_h = (dip_to_px(body_h_dip, self.dpi) as u32).clamp(96, 720);
         let generation = self.thumb_generation;
 
         for (id, value, orig_w, orig_h) in targets {
@@ -948,10 +951,12 @@ impl AppWindow {
                 let _ = ShowWindow(self.search_edit, SW_SHOW);
             } else if let Some(r) = edit_rect {
                 let _ = ShowWindow(self.search_edit, SW_HIDE);
+                self.search_edit_tracking.set(false);
                 move_child_dip(self.note_edit, r, dpi);
                 let _ = ShowWindow(self.note_edit, SW_SHOW);
             } else {
                 let _ = ShowWindow(self.search_edit, SW_HIDE);
+                self.search_edit_tracking.set(false);
                 let _ = ShowWindow(self.note_edit, SW_HIDE);
                 if focus_main {
                     let _ = SetFocus(self.hwnd);
@@ -1068,6 +1073,7 @@ impl AppWindow {
         if !was_visible {
             return;
         }
+        self.search_edit_tracking.set(false);
         unsafe {
             let _ = ReleaseCapture();
         }
@@ -1453,12 +1459,37 @@ impl AppWindow {
                                 ClipType::Files => parse_files_json(&item.value)
                                     .first()
                                     .map(PathBuf::from),
+                                _ if item.subtype == "path" => {
+                                    let p = item.value.trim();
+                                    if p.is_empty() {
+                                        None
+                                    } else {
+                                        Some(PathBuf::from(p))
+                                    }
+                                }
                                 _ => None,
                             }
                         })
                     };
                     if let Some(path) = target {
                         clipboard::reveal_in_explorer(&path);
+                    }
+                }
+                UiCommand::OpenUrl(url) => {
+                    let trimmed = url.trim();
+                    let lower = trimmed.to_ascii_lowercase();
+                    if lower.starts_with("http://") || lower.starts_with("https://") {
+                        let wide = to_wide(trimmed);
+                        unsafe {
+                            ShellExecuteW(
+                                self.hwnd,
+                                w!("open"),
+                                PCWSTR(wide.as_ptr()),
+                                PCWSTR::null(),
+                                PCWSTR::null(),
+                                SW_SHOWNORMAL,
+                            );
+                        }
                     }
                 }
                 UiCommand::TogglePinned => {
@@ -1475,38 +1506,6 @@ impl AppWindow {
                         "窗口已置顶固定"
                     } else {
                         "已取消窗口置顶"
-                    });
-                    need_redraw = true;
-                }
-                UiCommand::CycleTheme => {
-                    let is_dark = {
-                        let Ok(mut guard) = self.state.try_borrow_mut() else {
-                            continue;
-                        };
-                        let app = &mut *guard;
-                        app.cfg.theme = match app.cfg.theme {
-                            ThemeMode::Auto => {
-                                if app.palette.is_dark {
-                                    ThemeMode::Light
-                                } else {
-                                    ThemeMode::Dark
-                                }
-                            }
-                            ThemeMode::Light => ThemeMode::Dark,
-                            ThemeMode::Dark => ThemeMode::Light,
-                        };
-                        app.palette = ThemePalette::resolve(
-                            app.cfg.theme,
-                            autostart::system_prefers_dark(),
-                        );
-                        let _ = app.cfg.save(&app.paths.config_path);
-                        app.palette.is_dark
-                    };
-                    self.apply_theme_resources();
-                    self.show_toast(if is_dark {
-                        "已切换为深炭主题"
-                    } else {
-                        "已切换为纯白主题"
                     });
                     need_redraw = true;
                 }
@@ -1945,7 +1944,7 @@ impl AppWindow {
                 let dpi = self.state.try_borrow().map(|a| a.dpi).unwrap_or(96);
                 unsafe {
                     let mmi = &mut *(lparam.0 as *mut MINMAXINFO);
-                    mmi.ptMinTrackSize.x = dip_to_px(380.0, dpi);
+                    mmi.ptMinTrackSize.x = dip_to_px(360.0, dpi);
                     mmi.ptMinTrackSize.y = dip_to_px(460.0, dpi);
                     mmi.ptMaxTrackSize.x = dip_to_px(1280.0, dpi);
                     mmi.ptMaxTrackSize.y = dip_to_px(1400.0, dpi);
@@ -1968,9 +1967,16 @@ impl AppWindow {
                 let w = app.state.viewport_w;
                 let h = app.state.viewport_h;
                 let b = RESIZE_BORDER_DIP;
+                let metrics = app.state.metrics();
+                // 列表高度范围内右侧缩放热区收窄为 3.0 DIP，确保右侧 [w - 8.5, w - 3.0] 细滚动条 100% 好拖不被截走
+                let right_b = if y >= metrics.list_rect.top && y <= metrics.list_rect.bottom {
+                    LIST_RIGHT_RESIZE_BORDER_DIP
+                } else {
+                    b
+                };
 
                 let on_l = x < b;
-                let on_r = x > w - b;
+                let on_r = x > w - right_b;
                 let on_t = y < b;
                 let on_b = y > h - b;
 
@@ -1984,9 +1990,7 @@ impl AppWindow {
                     (_, _, true, _) => HTTOP,
                     (_, _, _, true) => HTBOTTOM,
                     _ => {
-                        if !app.state.has_blocking_overlay()
-                            && app.state.metrics().is_in_drag_area(x, y)
-                        {
+                        if !app.state.has_blocking_overlay() && metrics.is_in_drag_area(x, y) {
                             HTCAPTION
                         } else {
                             HTCLIENT
@@ -2284,6 +2288,12 @@ impl AppWindow {
             }
             WM_KEYDOWN | WM_USER_EDIT_KEY => {
                 let vk = wparam.0 as u32;
+                // 对齐原版 EcoPaste `Search/index.tsx`：搜索框内按 ↑/↓/Enter 时将焦点切回主列表，不再抢列表操作
+                if msg == WM_USER_EDIT_KEY && matches!(vk, 0x0D | 0x26 | 0x28) {
+                    unsafe {
+                        let _ = SetFocus(self.hwnd);
+                    }
+                }
                 let ctrl = unsafe { (GetKeyState(0x11) as u16 & 0x8000) != 0 };
                 let shift = unsafe { (GetKeyState(0x10) as u16 & 0x8000) != 0 };
                 let cmds = {
@@ -2310,6 +2320,23 @@ impl AppWindow {
                     app.state.search_focused = wparam.0 != 0;
                 }
                 self.invalidate();
+                Some(LRESULT(0))
+            }
+            WM_USER_EDIT_HOVER => {
+                let next = wparam.0 != 0;
+                let changed = if let Ok(mut app) = self.state.try_borrow_mut() {
+                    if app.state.search_edit_hovered != next {
+                        app.state.search_edit_hovered = next;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if changed {
+                    self.invalidate();
+                }
                 Some(LRESULT(0))
             }
             WM_HOTKEY => {
@@ -2580,8 +2607,7 @@ unsafe extern "system" fn search_edit_subclass_proc(
                 };
                 let old_bk = SetBkMode(hdc, TRANSPARENT);
                 let old_color = SetTextColor(hdc, win.placeholder_colorref.get());
-                let mut placeholder: Vec<u16> =
-                    "搜索剪贴板历史、图片 OCR 或备注...".encode_utf16().collect();
+                let mut placeholder: Vec<u16> = "搜索".encode_utf16().collect();
                 let _ = DrawTextW(
                     hdc,
                     &mut placeholder,
@@ -2618,8 +2644,7 @@ unsafe extern "system" fn search_edit_subclass_proc(
                     };
                     let old_bk = SetBkMode(hdc, TRANSPARENT);
                     let old_color = SetTextColor(hdc, win.placeholder_colorref.get());
-                    let mut placeholder: Vec<u16> =
-                        "搜索剪贴板历史、图片 OCR 或备注...".encode_utf16().collect();
+                    let mut placeholder: Vec<u16> = "搜索".encode_utf16().collect();
                     let _ = DrawTextW(
                         hdc,
                         &mut placeholder,
@@ -2637,6 +2662,23 @@ unsafe extern "system" fn search_edit_subclass_proc(
                 }
             }
             return res;
+        }
+        WM_MOUSEMOVE => {
+            if !win.search_edit_tracking.get() {
+                let mut tme = TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                let _ = TrackMouseEvent(&mut tme);
+                win.search_edit_tracking.set(true);
+                let _ = PostMessageW(win.hwnd, WM_USER_EDIT_HOVER, WPARAM(1), LPARAM(0));
+            }
+        }
+        WM_MOUSELEAVE => {
+            win.search_edit_tracking.set(false);
+            let _ = PostMessageW(win.hwnd, WM_USER_EDIT_HOVER, WPARAM(0), LPARAM(0));
         }
         WM_SETFOCUS => {
             let _ = PostMessageW(win.hwnd, WM_USER_EDIT_FOCUS, WPARAM(1), LPARAM(0));
@@ -2733,16 +2775,32 @@ fn is_valid_paste_target(hwnd: HWND, self_hwnd: HWND) -> bool {
 }
 
 fn clip_fingerprint_for_item(item: &ClipItem, plain_only: bool) -> (ClipType, i64) {
-    if plain_only && matches!(item.clip_type, ClipType::Html | ClipType::Rtf) {
-        let text = if !item.search.trim().is_empty() {
-            item.search.as_str()
-        } else {
-            item.value.as_str()
-        };
-        (ClipType::Text, stable_hash64(text.as_bytes()))
-    } else {
-        (item.clip_type, stable_hash64(item.value.as_bytes()))
+    if plain_only {
+        match item.clip_type {
+            ClipType::Html | ClipType::Rtf => {
+                let text = if !item.search.trim().is_empty() {
+                    item.search.as_str()
+                } else {
+                    item.value.as_str()
+                };
+                return (ClipType::Text, stable_hash64(text.as_bytes()));
+            }
+            ClipType::Image => {
+                return (ClipType::Text, stable_hash64(item.search.as_bytes()));
+            }
+            ClipType::Files => {
+                let files = parse_files_json(&item.value);
+                let joined = if !files.is_empty() {
+                    files.join("\r\n")
+                } else {
+                    item.search.clone()
+                };
+                return (ClipType::Text, stable_hash64(joined.as_bytes()));
+            }
+            ClipType::Text => {}
+        }
     }
+    (item.clip_type, stable_hash64(item.value.as_bytes()))
 }
 
 fn delete_image_and_thumb(images_dir: &Path, thumbs_dir: &Path, img_val: &str) {

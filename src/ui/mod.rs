@@ -27,7 +27,7 @@ pub enum CursorKind {
     IBeam,
 }
 
-/// 右键上下文菜单动作。
+/// 右键上下文菜单动作（对齐原版 EcoPaste v0.5.0）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContextMenuAction {
     Copy,
@@ -35,6 +35,7 @@ pub enum ContextMenuAction {
     Preview,
     ToggleFavorite,
     EditNote,
+    OpenInBrowser,
     RunOcr,
     RevealFile,
     Delete,
@@ -91,8 +92,8 @@ pub enum UiCommand {
     ConfirmNoteEditor,
     CloseNoteEditor,
     RevealItemFile(String),
+    OpenUrl(String),
     TogglePinned,
-    CycleTheme,
     ApplyConfigChanged {
         autostart_changed: Option<bool>,
         theme_changed: bool,
@@ -119,6 +120,7 @@ pub struct UiState {
     pub font_scale: f32,
     pub hotkey_registered: bool,
     pub search_focused: bool,
+    pub search_edit_hovered: bool,
     pub dragging_scrollbar: bool,
     pub scrollbar_drag_offset: f32,
     pub dragging_settings_scrollbar: bool,
@@ -149,6 +151,7 @@ impl UiState {
             font_scale: 1.0,
             hotkey_registered: true,
             search_focused: false,
+            search_edit_hovered: false,
             dragging_scrollbar: false,
             scrollbar_drag_offset: 0.0,
             dragging_settings_scrollbar: false,
@@ -213,6 +216,7 @@ impl UiState {
         self.delete_confirm = None;
         self.note_editor = None;
         self.hovered = HitZone::None;
+        self.search_edit_hovered = false;
         self.dragging_scrollbar = false;
         self.dragging_settings_scrollbar = false;
 
@@ -239,6 +243,7 @@ impl UiState {
         self.lightbox = None;
         self.settings_open = false;
         self.hovered = HitZone::None;
+        self.search_edit_hovered = false;
         self.dragging_scrollbar = false;
         self.dragging_settings_scrollbar = false;
     }
@@ -340,11 +345,8 @@ impl UiState {
             HitZone::SearchClear
             | HitZone::Tab(_)
             | HitZone::PinButton
-            | HitZone::ThemeButton
             | HitZone::SettingsButton
-            | HitZone::CloseButton
             | HitZone::Card(_)
-            | HitZone::CardPreview(_)
             | HitZone::CardCopy(_)
             | HitZone::CardFavorite(_)
             | HitZone::CardDelete(_)
@@ -611,14 +613,12 @@ impl UiState {
                 }
             }
             HitZone::PinButton => vec![UiCommand::TogglePinned],
-            HitZone::ThemeButton => vec![UiCommand::CycleTheme],
             HitZone::SettingsButton => {
                 self.settings_open = true;
                 self.settings_scroll_y = 0.0;
                 self.context_menu = None;
                 vec![UiCommand::Redraw]
             }
-            HitZone::CloseButton => vec![UiCommand::HideWindow],
             HitZone::ScrollbarThumb => {
                 let vlist = self.virtual_list(cfg);
                 if let Some(thumb) = vlist.scrollbar_thumb {
@@ -641,13 +641,6 @@ impl UiState {
                         cmds.push(UiCommand::LoadMoreIfNeeded);
                     }
                     return cmds;
-                }
-                Vec::new()
-            }
-            HitZone::CardPreview(idx) => {
-                self.selected_index = Some(idx);
-                if let Some(item) = self.items.get(idx) {
-                    return vec![UiCommand::OpenPreview(item.id.clone())];
                 }
                 Vec::new()
             }
@@ -737,7 +730,6 @@ impl UiState {
         let hit = self.hit_test(x, y, cfg);
         let idx = match hit {
             HitZone::Card(i)
-            | HitZone::CardPreview(i)
             | HitZone::CardCopy(i)
             | HitZone::CardFavorite(i)
             | HitZone::CardDelete(i) => Some(i),
@@ -746,31 +738,43 @@ impl UiState {
         if let Some(i) = idx {
             self.selected_index = Some(i);
             if let Some(item) = self.items.get(i) {
-                let mut entries: Vec<(ContextMenuAction, &'static str, bool)> = Vec::with_capacity(8);
+                let mut entries: Vec<(ContextMenuAction, &'static str, bool)> = Vec::with_capacity(9);
                 entries.push((ContextMenuAction::Copy, "复制", false));
-                if item.clip_type != ClipType::Image {
-                    entries.push((ContextMenuAction::PastePlain, "纯文本粘贴", false));
+                entries.push((ContextMenuAction::EditNote, "备注", false));
+                match item.clip_type {
+                    ClipType::Html | ClipType::Rtf => {
+                        entries.push((ContextMenuAction::PastePlain, "粘贴为纯文本", false));
+                    }
+                    ClipType::Image if !item.search.trim().is_empty() => {
+                        entries.push((ContextMenuAction::PastePlain, "粘贴 OCR 文本", false));
+                    }
+                    ClipType::Files => {
+                        entries.push((ContextMenuAction::PastePlain, "粘贴为路径", false));
+                    }
+                    _ => {}
+                }
+                entries.push((
+                    ContextMenuAction::ToggleFavorite,
+                    if item.favorite { "取消收藏" } else { "收藏" },
+                    false,
+                ));
+                if item.subtype == "url" {
+                    entries.push((ContextMenuAction::OpenInBrowser, "在浏览器访问", false));
                 }
                 entries.push((
                     ContextMenuAction::Preview,
                     if item.clip_type == ClipType::Image {
-                        "预览大图 (Space)"
+                        "预览图片"
                     } else {
-                        "预览全文 (Space)"
+                        "预览全文"
                     },
                     false,
                 ));
-                entries.push((
-                    ContextMenuAction::ToggleFavorite,
-                    if item.favorite { "取消收藏" } else { "加入收藏" },
-                    false,
-                ));
-                entries.push((ContextMenuAction::EditNote, "编辑备注", false));
                 if item.clip_type == ClipType::Image {
-                    entries.push((ContextMenuAction::RunOcr, "识别图片文字 (OCR)", false));
-                    entries.push((ContextMenuAction::RevealFile, "打开文件位置", false));
-                } else if item.clip_type == ClipType::Files {
-                    entries.push((ContextMenuAction::RevealFile, "打开文件位置", false));
+                    entries.push((ContextMenuAction::RunOcr, "OCR 识图", false));
+                    entries.push((ContextMenuAction::RevealFile, "在文件资源管理器中显示", false));
+                } else if item.clip_type == ClipType::Files || item.subtype == "path" {
+                    entries.push((ContextMenuAction::RevealFile, "在文件资源管理器中显示", false));
                 }
                 entries.push((ContextMenuAction::Delete, "删除", true));
 
@@ -847,14 +851,24 @@ impl UiState {
         const VK_RETURN: u32 = 0x0D;
         const VK_ESCAPE: u32 = 0x1B;
         const VK_SPACE: u32 = 0x20;
+        const VK_HOME: u32 = 0x24;
         const VK_UP: u32 = 0x26;
         const VK_DOWN: u32 = 0x28;
         const VK_DELETE: u32 = 0x2E;
+        const VK_D: u32 = 0x44;
         const VK_F: u32 = 0x46;
 
         if ctrl && vk == VK_F {
             if !self.has_blocking_overlay() {
                 return vec![UiCommand::FocusSearchInput];
+            }
+            return Vec::new();
+        }
+        if ctrl && vk == VK_D {
+            if !self.has_blocking_overlay() {
+                if let Some(item) = self.selected_index.and_then(|i| self.items.get(i)) {
+                    return vec![UiCommand::ToggleFavorite(item.id.clone())];
+                }
             }
             return Vec::new();
         }
@@ -998,6 +1012,15 @@ impl UiState {
                     Vec::new()
                 }
             }
+            VK_HOME => {
+                if self.items.is_empty() {
+                    Vec::new()
+                } else {
+                    self.scroll_y = 0.0;
+                    self.selected_index = Some(0);
+                    vec![UiCommand::Redraw]
+                }
+            }
             VK_DELETE => {
                 if let Some(idx) = self.selected_index {
                     self.request_delete_index(idx, cfg)
@@ -1084,6 +1107,15 @@ impl UiState {
                     id: item_id.to_string(),
                     current_note,
                 }]
+            }
+            ContextMenuAction::OpenInBrowser => {
+                if let Some(item) = self.items.get(item_index) {
+                    let url = item.value.trim().to_string();
+                    if !url.is_empty() {
+                        return vec![UiCommand::OpenUrl(url), UiCommand::Redraw];
+                    }
+                }
+                vec![UiCommand::Redraw]
             }
             ContextMenuAction::RunOcr => vec![UiCommand::RunOcr(item_id.to_string())],
             ContextMenuAction::RevealFile => vec![UiCommand::RevealItemFile(item_id.to_string())],

@@ -23,7 +23,7 @@ use windows::{
                 D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                 D2D1_BITMAP_BRUSH_PROPERTIES, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
                 D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_BITMAP_PROPERTIES,
-                D2D1_CAP_STYLE_ROUND, D2D1_COMBINE_MODE_EXCLUDE, D2D1_DASH_STYLE_SOLID,
+                D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
                 D2D1_ELLIPSE, D2D1_EXTEND_MODE_WRAP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
                 D2D1_FEATURE_LEVEL_DEFAULT, D2D1_HWND_RENDER_TARGET_PROPERTIES,
@@ -39,7 +39,7 @@ use windows::{
                 DWRITE_PARAGRAPH_ALIGNMENT, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                 DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT,
                 DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-                DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_TRIMMING,
+                DWRITE_TEXT_METRICS, DWRITE_TRIMMING,
                 DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
                 DWRITE_WORD_WRAPPING_WRAP,
             },
@@ -49,20 +49,20 @@ use windows::{
 };
 
 use crate::{
-    config::{AppConfig, PasteTrigger},
+    config::AppConfig,
     image_cache::PixelLruCache,
     model::{
         card_preview_text, display_meta_summary, display_type_label, now_local_parts,
-        parse_hex_color, relative_time_zh, ClipItem, ClipType, ImagePixels,
+        parse_files_json, parse_hex_color, relative_time_zh, ClipItem, ClipType, ImagePixels,
     },
     theme::{rgb, rgba, ThemePalette},
 };
 
 use super::{
     layout::{
-        compute_context_menu_layout, compute_modal_layout, fit_image_rect, format_count_commas, pt,
-        snap_rect_px, CardGeometry, HitZone, LayoutMetrics, RectF, CARD_RADIUS, SEARCH_RADIUS,
-        STATUS_H,
+        compute_context_menu_layout, compute_modal_layout, fit_image_rect_left,
+        format_count_commas, pt, snap_rect_px, CardGeometry, HitZone, LayoutMetrics, RectF,
+        CARD_RADIUS, SEARCH_RADIUS,
     },
     lightbox::{LightboxContent, LightboxLayout},
     settings_ui::{SettingRowKind, SettingsAction, SettingsLayout},
@@ -74,12 +74,12 @@ const MAX_GPU_THUMB_CACHE: usize = 48;
 
 struct TextFormats {
     body: IDWriteTextFormat,
+    body_single: IDWriteTextFormat,
     meta: IDWriteTextFormat,
     badge: IDWriteTextFormat,
     tab: IDWriteTextFormat,
     title: IDWriteTextFormat,
     caption: IDWriteTextFormat,
-    caption_right: IDWriteTextFormat,
     caption_center: IDWriteTextFormat,
     menu: IDWriteTextFormat,
     button: IDWriteTextFormat,
@@ -93,16 +93,25 @@ impl TextFormats {
         Ok(Self {
             body: make_format(
                 dwrite,
-                13.0 * s,
+                13.5 * s,
                 DWRITE_FONT_WEIGHT_NORMAL,
                 DWRITE_TEXT_ALIGNMENT_LEADING,
                 DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
                 true,
                 true,
             )?,
+            body_single: make_format(
+                dwrite,
+                13.5 * s,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_TEXT_ALIGNMENT_LEADING,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+                true,
+            )?,
             meta: make_format(
                 dwrite,
-                11.2 * s,
+                12.0 * s,
                 DWRITE_FONT_WEIGHT_NORMAL,
                 DWRITE_TEXT_ALIGNMENT_LEADING,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
@@ -111,8 +120,8 @@ impl TextFormats {
             )?,
             badge: make_format(
                 dwrite,
-                11.0 * s,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                10.5 * s,
+                DWRITE_FONT_WEIGHT_MEDIUM,
                 DWRITE_TEXT_ALIGNMENT_CENTER,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                 false,
@@ -120,8 +129,8 @@ impl TextFormats {
             )?,
             tab: make_format(
                 dwrite,
-                12.4 * s,
-                DWRITE_FONT_WEIGHT_MEDIUM,
+                12.0 * s,
+                DWRITE_FONT_WEIGHT_NORMAL,
                 DWRITE_TEXT_ALIGNMENT_CENTER,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                 false,
@@ -129,7 +138,7 @@ impl TextFormats {
             )?,
             title: make_format(
                 dwrite,
-                14.5 * s,
+                14.0 * s,
                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
                 DWRITE_TEXT_ALIGNMENT_LEADING,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
@@ -141,15 +150,6 @@ impl TextFormats {
                 11.0 * s,
                 DWRITE_FONT_WEIGHT_NORMAL,
                 DWRITE_TEXT_ALIGNMENT_LEADING,
-                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                false,
-                true,
-            )?,
-            caption_right: make_format(
-                dwrite,
-                11.0 * s,
-                DWRITE_FONT_WEIGHT_NORMAL,
-                DWRITE_TEXT_ALIGNMENT_TRAILING,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                 false,
                 true,
@@ -174,7 +174,7 @@ impl TextFormats {
             )?,
             button: make_format(
                 dwrite,
-                12.0 * s,
+                11.5 * s,
                 DWRITE_FONT_WEIGHT_MEDIUM,
                 DWRITE_TEXT_ALIGNMENT_CENTER,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
@@ -192,7 +192,7 @@ impl TextFormats {
             )?,
             section_title: make_format(
                 dwrite,
-                11.8 * s,
+                11.5 * s,
                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
                 DWRITE_TEXT_ALIGNMENT_LEADING,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
@@ -264,6 +264,7 @@ pub struct D2dRenderer {
     gpu_thumbs: HashMap<String, (ID2D1Bitmap, bool)>,
     gpu_thumb_order: VecDeque<String>,
     lightbox_bitmap: Option<(String, ID2D1Bitmap, bool)>,
+    file_exists_cache: HashMap<String, bool>,
 }
 
 impl D2dRenderer {
@@ -300,6 +301,7 @@ impl D2dRenderer {
                 gpu_thumbs: HashMap::with_capacity(MAX_GPU_THUMB_CACHE),
                 gpu_thumb_order: VecDeque::with_capacity(MAX_GPU_THUMB_CACHE),
                 lightbox_bitmap: None,
+                file_exists_cache: HashMap::with_capacity(64),
             })
         }
     }
@@ -331,11 +333,12 @@ impl D2dRenderer {
         }
     }
 
-    /// 立即释放全部 GPU 位图纹理（窗口隐藏或 DPI 变更时调用）。
+    /// 立即释放全部 GPU 位图纹理与路径存在缓存（窗口隐藏或 DPI 变更时调用）。
     pub fn clear_gpu_bitmaps(&mut self) {
         self.gpu_thumbs.clear();
         self.gpu_thumb_order.clear();
         self.lightbox_bitmap = None;
+        self.file_exists_cache.clear();
     }
 
     /// 立即释放单个已删除条目的 GPU 纹理。
@@ -533,22 +536,39 @@ impl D2dRenderer {
             }
             self.ensure_checker_brush(palette);
 
-            // 将可见卡片已解码像素按需上传至有界 GPU 缩略图缓存
-            let visible_img_ids: Vec<String> = {
+            // 将可见卡片已解码像素按需上传至有界 GPU 缩略图缓存，并预检可见文件存在状态
+            let (visible_img_ids, visible_file_paths): (Vec<String>, Vec<String>) = {
                 let vlist = state.virtual_list(cfg);
-                vlist
-                    .visible_cards
-                    .iter()
-                    .filter_map(|c| {
-                        let it = state.items.get(c.index)?;
-                        if it.clip_type == ClipType::Image {
-                            Some(it.id.clone())
-                        } else {
-                            None
+                let mut imgs = Vec::new();
+                let mut files = Vec::new();
+                for c in &vlist.visible_cards {
+                    if let Some(it) = state.items.get(c.index) {
+                        match it.clip_type {
+                            ClipType::Image => imgs.push(it.id.clone()),
+                            ClipType::Files => {
+                                for fp in parse_files_json(&it.value).into_iter().take(4) {
+                                    if !self.file_exists_cache.contains_key(&fp) {
+                                        files.push(fp);
+                                    }
+                                }
+                            }
+                            _ => {}
                         }
-                    })
-                    .collect()
+                    }
+                }
+                (imgs, files)
             };
+            if self.file_exists_cache.len() > 256 {
+                self.file_exists_cache.clear();
+            }
+            for fp in visible_file_paths {
+                let exists = if fp.starts_with(r"\\") {
+                    true
+                } else {
+                    Path::new(&fp).exists()
+                };
+                self.file_exists_cache.insert(fp, exists);
+            }
             for id in visible_img_ids {
                 if !self.gpu_thumbs.contains_key(&id) {
                     if let Some(px) = pixel_cache.get(&id).cloned() {
@@ -620,14 +640,10 @@ impl D2dRenderer {
             // 2. 分类胶囊页签与右侧工具图标按钮
             self.draw_tab_row(rt, brush, &metrics, state, cfg, p);
 
-            // 3. 虚拟滚动卡片列表（严格裁剪在 list_rect 内）
-            let clip_list = RectF::new(
-                0.0,
-                metrics.list_rect.top,
-                metrics.width,
-                metrics.list_rect.bottom,
-            )
-            .to_d2d();
+            // 3. 虚拟滚动卡片列表（上下各留 3.5px 柔光外溢空间，避免首尾选中卡片的 focus_ring 被裁切）
+            let clip_top = (metrics.list_rect.top - 3.5).max(metrics.tab_row_y + 24.0);
+            let clip_bottom = (metrics.list_rect.bottom + 3.5).min(metrics.height - 2.0);
+            let clip_list = RectF::new(0.0, clip_top, metrics.width, clip_bottom).to_d2d();
             rt.PushAxisAlignedClip(&clip_list, D2D1_ANTIALIAS_MODE_ALIASED);
 
             if state.items.is_empty() {
@@ -640,7 +656,7 @@ impl D2dRenderer {
                 }
             }
 
-            // 透明轨道细圆角滚动条
+            // 透明轨道细圆角滚动条（对齐原版 MacScrollbar）
             if let Some(thumb) = vlist.scrollbar_thumb {
                 let active = state.dragging_scrollbar
                     || matches!(state.hovered, HitZone::ScrollbarThumb | HitZone::ScrollbarTrack);
@@ -654,10 +670,7 @@ impl D2dRenderer {
 
             rt.PopAxisAlignedClip();
 
-            // 4. 底部紧凑状态栏
-            self.draw_status_bar(rt, brush, &metrics, state, cfg, p);
-
-            // 5. 全窗/弹窗浮层（严格按 Z 轴顺序绘制）
+            // 4. 全窗/弹窗浮层（严格按 Z 轴顺序绘制，已彻底移除底部状态栏）
             if state.settings_open {
                 self.draw_settings_overlay(rt, brush, state, cfg, p, data_dir);
             }
@@ -673,14 +686,14 @@ impl D2dRenderer {
                 self.draw_note_editor_modal(rt, brush, state, cfg, p);
             }
 
-            // 6. 底部居中轻提示 Toast 胶囊（位于状态栏上方，彻底避开原生搜索框与弹窗）
+            // 5. 底部居中轻提示 Toast 胶囊（y = client_h - 46.0，克制干净）
             if let Some(toast) = &state.toast {
                 if now_tick_ms < toast.expire_tick_ms {
                     self.draw_toast(rt, brush, metrics.width, metrics.height, &toast.message, p);
                 }
             }
 
-            // 7. 1px 细腻外框描边（确保无边框浮窗在任意浅/深色壁纸上清晰利落）
+            // 6. 1px 细腻外框描边（确保无边框浮窗在任意浅/深色壁纸上清晰利落）
             brush.SetColor(&p.window_border);
             let outer = RectF::new(0.5, 0.5, metrics.width - 0.5, metrics.height - 0.5);
             rt.DrawRoundedRectangle(&outer.to_rounded(8.0), brush, 1.0, None::<&ID2D1StrokeStyle>);
@@ -697,31 +710,52 @@ impl D2dRenderer {
         state: &UiState,
         p: &ThemePalette,
     ) {
+        let focused = state.search_focused && !state.has_blocking_overlay();
+        let hovered = !state.has_blocking_overlay()
+            && (state.search_edit_hovered
+                || matches!(state.hovered, HitZone::SearchBox | HitZone::SearchClear));
+
+        // Ant Design Input focus：先画 2.0px 外扩柔和浅蓝光晕，再用搜索框主体覆盖内溢
+        if focused {
+            let ring_r = m.search_rect.expand(1.0, 1.0);
+            brush.SetColor(&p.focus_ring);
+            rt.DrawRoundedRectangle(
+                &ring_r.to_rounded(SEARCH_RADIUS + 1.0),
+                brush,
+                2.0,
+                None::<&ID2D1StrokeStyle>,
+            );
+        }
+
         let rr = m.search_rect.to_rounded(SEARCH_RADIUS);
         brush.SetColor(&p.search_bg);
         rt.FillRoundedRectangle(&rr, brush);
 
-        let focused = state.search_focused && !state.has_blocking_overlay();
+        // 1.0px 锐利细边：聚焦 #1677FF / 悬停 #4096FF / 默认 #D9D9D9
         brush.SetColor(if focused {
             &p.search_focus_border
+        } else if hovered {
+            &p.card_hover_border
         } else {
             &p.search_border
         });
         rt.DrawRoundedRectangle(
-            &rr,
+            &m.search_rect
+                .inset(0.5, 0.5)
+                .to_rounded((SEARCH_RADIUS - 0.5).max(0.5)),
             brush,
-            if focused { 1.5 } else { 1.0 },
+            1.0,
             None::<&ID2D1StrokeStyle>,
         );
 
-        // 左侧放大镜矢量图标
-        brush.SetColor(if focused { &p.accent } else { &p.text_muted });
+        // 左侧纤细 13px 放大镜图标
+        brush.SetColor(&p.text_muted);
         self.draw_icon_search(rt, brush, m.search_icon_rect);
 
         // 若有浮层覆盖导致原生 EDIT 隐藏，则在搜索栏内同步绘制占位文字或当前词以保持视觉完整
         if state.has_blocking_overlay() {
             let display = if state.query.is_empty() {
-                "搜索剪贴板历史、图片 OCR 或备注..."
+                "搜索"
             } else {
                 state.query.as_str()
             };
@@ -733,14 +767,41 @@ impl D2dRenderer {
             draw_str(rt, display, &self.formats.menu, m.search_edit_rect, brush);
         }
 
-        // 右侧清空 × 按钮（仅当搜索词非空时展示）
+        // 右侧极简圆形 × 清除按钮（Ant Design allowClear，仅当有文字时展示）
         if !state.query.is_empty() {
-            if state.hovered == HitZone::SearchClear {
-                brush.SetColor(&p.pill_hover_bg);
-                rt.FillRoundedRectangle(&m.search_clear_rect.to_rounded(6.0), brush);
-            }
-            brush.SetColor(&p.text_secondary);
-            self.draw_icon_close(rt, brush, m.search_clear_rect.inset(6.0, 6.0));
+            let clear_hov = state.hovered == HitZone::SearchClear;
+            let cx = m.search_clear_rect.center_x();
+            let cy = m.search_clear_rect.center_y();
+            let rad = 6.2_f32;
+            brush.SetColor(if clear_hov {
+                &p.text_secondary
+            } else {
+                &p.text_muted
+            });
+            rt.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: pt(cx, cy),
+                    radiusX: rad,
+                    radiusY: rad,
+                },
+                brush,
+            );
+            brush.SetColor(&p.search_bg);
+            let d = 2.5_f32;
+            rt.DrawLine(
+                pt(cx - d, cy - d),
+                pt(cx + d, cy + d),
+                brush,
+                1.25,
+                &self.stroke_round,
+            );
+            rt.DrawLine(
+                pt(cx + d, cy - d),
+                pt(cx - d, cy + d),
+                brush,
+                1.25,
+                &self.stroke_round,
+            );
         }
     }
 
@@ -753,103 +814,40 @@ impl D2dRenderer {
         cfg: &AppConfig,
         p: &ThemePalette,
     ) {
+        // 左侧 5 个 Ant Design `Tag.CheckableTag`（h=22, w=38, gap=6, rounded-4）
         for (tab, rect) in m.tab_rects {
             let active = state.tab == tab;
             let hovered = state.hovered == HitZone::Tab(tab);
             if active {
                 brush.SetColor(&p.accent);
-                rt.FillRoundedRectangle(&rect.to_rounded(6.0), brush);
+                rt.FillRoundedRectangle(&rect.to_rounded(4.0), brush);
                 brush.SetColor(&p.accent_text_on_fill);
+            } else if hovered {
+                brush.SetColor(&p.pill_hover_bg);
+                rt.FillRoundedRectangle(&rect.to_rounded(4.0), brush);
+                brush.SetColor(&p.accent);
             } else {
-                if hovered {
-                    brush.SetColor(&p.pill_hover_bg);
-                    rt.FillRoundedRectangle(&rect.to_rounded(6.0), brush);
-                }
-                brush.SetColor(if hovered {
-                    &p.text_primary
-                } else {
-                    &p.text_secondary
-                });
+                brush.SetColor(&p.text_primary);
             }
             draw_str(rt, tab.label_zh(), &self.formats.tab, rect, brush);
         }
 
-        // 右侧 4 个纯矢量工具按钮：置顶、浅/暗切换、设置、关闭
-        self.draw_tool_pill(
-            rt,
-            brush,
-            m.pin_btn_rect,
-            state.hovered == HitZone::PinButton,
-            cfg.pinned,
-            false,
-            p,
-            |r, b, inner| {
-                b.SetColor(if cfg.pinned {
-                    &p.accent
-                } else if state.hovered == HitZone::PinButton {
-                    &p.text_primary
-                } else {
-                    &p.text_secondary
-                });
-                self.draw_icon_pin(r, b, inner, cfg.pinned);
-            },
-        );
+        // 右侧严格只留 2 个极简 18px 图标：Pin 图钉（未置顶 -45° / 置顶 0° 蓝）+ Settings 齿轮（无底框）
+        let pin_hov = state.hovered == HitZone::PinButton;
+        brush.SetColor(if cfg.pinned || pin_hov {
+            &p.accent
+        } else {
+            &p.text_secondary
+        });
+        self.draw_icon_pin(rt, brush, m.pin_btn_rect.inset(1.0, 1.0), cfg.pinned);
 
-        self.draw_tool_pill(
-            rt,
-            brush,
-            m.theme_btn_rect,
-            state.hovered == HitZone::ThemeButton,
-            false,
-            false,
-            p,
-            |r, b, inner| {
-                b.SetColor(if state.hovered == HitZone::ThemeButton {
-                    &p.text_primary
-                } else {
-                    &p.text_secondary
-                });
-                self.draw_icon_sun_moon(r, b, inner, p.is_dark);
-            },
-        );
-
-        self.draw_tool_pill(
-            rt,
-            brush,
-            m.settings_btn_rect,
-            state.hovered == HitZone::SettingsButton,
-            state.settings_open,
-            false,
-            p,
-            |r, b, inner| {
-                b.SetColor(if state.settings_open {
-                    &p.accent
-                } else if state.hovered == HitZone::SettingsButton {
-                    &p.text_primary
-                } else {
-                    &p.text_secondary
-                });
-                self.draw_icon_gear(r, b, inner);
-            },
-        );
-
-        self.draw_tool_pill(
-            rt,
-            brush,
-            m.close_btn_rect,
-            state.hovered == HitZone::CloseButton,
-            false,
-            true,
-            p,
-            |r, b, inner| {
-                b.SetColor(if state.hovered == HitZone::CloseButton {
-                    &p.danger
-                } else {
-                    &p.text_secondary
-                });
-                self.draw_icon_close(r, b, inner.inset(1.5, 1.5));
-            },
-        );
+        let set_hov = state.hovered == HitZone::SettingsButton;
+        brush.SetColor(if state.settings_open || set_hov {
+            &p.accent
+        } else {
+            &p.text_secondary
+        });
+        self.draw_icon_gear(rt, brush, m.settings_btn_rect.inset(1.5, 1.5));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -896,161 +894,271 @@ impl D2dRenderer {
         let is_card_hovered = matches!(
             state.hovered,
             HitZone::Card(i)
-                | HitZone::CardPreview(i)
                 | HitZone::CardCopy(i)
                 | HitZone::CardFavorite(i)
                 | HitZone::CardDelete(i)
                 if i == card.index
         );
 
+        // 选中态：先在外侧 1.5px 处画 3.0px 宽柔和浅蓝外晕（1:1 复刻 Ant Design `antd-input-focus`）
+        if is_selected {
+            let ring_r = card.rect.expand(1.5, 1.5);
+            brush.SetColor(&p.focus_ring);
+            rt.DrawRoundedRectangle(
+                &ring_r.to_rounded(CARD_RADIUS + 1.5),
+                brush,
+                3.0,
+                None::<&ID2D1StrokeStyle>,
+            );
+        }
+
+        // 卡片底色始终纯白（#FFFFFF）/ 纯黑（#141414），绝不填彩色底
         let rr = card.rect.to_rounded(CARD_RADIUS);
-        brush.SetColor(if is_selected {
-            &p.card_selected_bg
-        } else if is_card_hovered {
-            &p.card_hover
-        } else {
-            &p.card_bg
-        });
+        brush.SetColor(&p.card_bg);
         rt.FillRoundedRectangle(&rr, brush);
 
+        // 1.0px 锐利细边：选中 #1677FF / 悬停 #4096FF / 默认 #F0F0F0
         brush.SetColor(if is_selected {
             &p.card_selected_border
+        } else if is_card_hovered {
+            &p.card_hover_border
         } else {
             &p.card_border
         });
         rt.DrawRoundedRectangle(
-            &rr,
+            &card
+                .rect
+                .inset(0.5, 0.5)
+                .to_rounded((CARD_RADIUS - 0.5).max(0.5)),
             brush,
-            if is_selected { 1.5 } else { 1.0 },
+            1.0,
             None::<&ID2D1StrokeStyle>,
         );
 
-        // ===== 卡片顶栏元数据 =====
+        // ===== 卡片顶栏 Header（纯 12px 浅灰文字，无任何背景徽章框，双空格排开无圆点） =====
         let show_all_actions = is_card_hovered || is_selected;
         let meta_right = if show_all_actions {
-            card.btn_preview.left - 6.0
+            card.btn_copy.left - 8.0
         } else if item.favorite {
-            card.btn_favorite.left - 6.0
+            card.btn_favorite.left - 8.0
         } else {
             card.header_rect.right
         };
 
-        let mut x = card.header_rect.left;
         let type_label = display_type_label(item);
-        let badge_w = ((type_label.chars().count() as f32) * 11.5 + 14.0).clamp(40.0, 86.0);
-        let badge_rect = RectF::from_xywh(x, card.header_rect.top + 3.0, badge_w, 18.0);
-        brush.SetColor(if item.clip_type == ClipType::Image {
-            &p.accent_soft_bg
-        } else {
-            &p.badge_bg
-        });
-        rt.FillRoundedRectangle(&badge_rect.to_rounded(4.5), brush);
-        brush.SetColor(if item.clip_type == ClipType::Image {
-            &p.accent
-        } else {
-            &p.text_secondary
-        });
-        draw_str(rt, &type_label, &self.formats.badge, badge_rect, brush);
-        x = badge_rect.right + 6.0;
-
-        // 颜色类型条目展示直观色块点
-        if item.subtype == "color" {
-            if let Some((r, g, b)) = parse_hex_color(&item.value) {
-                let sw = RectF::from_xywh(x, card.header_rect.top + 6.0, 12.0, 12.0);
-                brush.SetColor(&rgb(r, g, b));
-                rt.FillRoundedRectangle(&sw.to_rounded(3.0), brush);
-                brush.SetColor(&p.card_border);
-                rt.DrawRoundedRectangle(&sw.to_rounded(3.0), brush, 0.8, None::<&ID2D1StrokeStyle>);
-                x = sw.right + 6.0;
-            }
-        }
-
         let meta_summary = display_meta_summary(item);
         let rel_time = relative_time_zh(&item.create_time, now_parts);
         let meta_line = if meta_summary.is_empty() {
-            rel_time
+            format!("{type_label}  {rel_time}")
         } else {
-            format!("{meta_summary} · {rel_time}")
+            format!("{type_label}  {meta_summary}  {rel_time}")
         };
-        if meta_right > x + 16.0 {
-            let meta_rect = RectF::new(x, card.header_rect.top, meta_right, card.header_rect.bottom);
-            brush.SetColor(&p.text_muted);
+        if meta_right > card.header_rect.left + 16.0 {
+            let meta_rect = RectF::new(
+                card.header_rect.left,
+                card.header_rect.top,
+                meta_right,
+                card.header_rect.bottom,
+            );
+            brush.SetColor(&p.text_secondary);
             draw_str(rt, &meta_line, &self.formats.meta, meta_rect, brush);
         }
 
-        // 卡片右上角操作图标按钮
+        // 右侧严格 3 个 14px 极简图标按钮（复制 / 收藏星标 / 删除，无方块底纹）
         if show_all_actions {
-            let hp = state.hovered == HitZone::CardPreview(card.index);
-            self.draw_tool_pill(rt, brush, card.btn_preview, hp, false, false, p, |r, b, inner| {
-                b.SetColor(if hp { &p.text_primary } else { &p.text_secondary });
-                self.draw_icon_eye(r, b, inner);
-            });
-
             let hc = state.hovered == HitZone::CardCopy(card.index);
-            let copy_bg = if hc {
-                p.pill_hover_bg
-            } else if is_selected {
-                p.card_selected_bg
-            } else if is_card_hovered {
-                p.card_hover
-            } else {
-                p.card_bg
-            };
-            self.draw_tool_pill(rt, brush, card.btn_copy, hc, false, false, p, |r, b, inner| {
-                b.SetColor(if hc { &p.accent } else { &p.text_secondary });
-                self.draw_icon_copy(r, b, inner, copy_bg);
-            });
+            brush.SetColor(if hc { &p.accent } else { &p.text_secondary });
+            self.draw_icon_copy(rt, brush, card.btn_copy.inset(0.5, 0.5), p.card_bg);
 
             let hf = state.hovered == HitZone::CardFavorite(card.index);
-            self.draw_tool_pill(rt, brush, card.btn_favorite, hf, false, false, p, |r, b, inner| {
-                b.SetColor(if item.favorite || hf {
-                    &p.favorite
-                } else {
-                    &p.text_secondary
-                });
-                self.draw_icon_star(r, b, inner, item.favorite);
+            brush.SetColor(if item.favorite {
+                &p.favorite
+            } else if hf {
+                &p.accent
+            } else {
+                &p.text_secondary
             });
+            self.draw_icon_star(rt, brush, card.btn_favorite.inset(0.5, 0.5), item.favorite);
 
             let hd = state.hovered == HitZone::CardDelete(card.index);
-            self.draw_tool_pill(rt, brush, card.btn_delete, hd, false, true, p, |r, b, inner| {
-                b.SetColor(if hd { &p.danger } else { &p.text_secondary });
-                self.draw_icon_trash(r, b, inner);
-            });
+            brush.SetColor(if hd { &p.danger } else { &p.text_secondary });
+            self.draw_icon_trash(rt, brush, card.btn_delete.inset(0.5, 0.5));
         } else if item.favorite {
-            // 未悬停时仍清晰常显琥珀色收藏星标
+            // 已收藏条目非悬停时常亮金色星标
             brush.SetColor(&p.favorite);
-            self.draw_icon_star(rt, brush, card.btn_favorite.inset(5.0, 5.0), true);
+            self.draw_icon_star(rt, brush, card.btn_favorite.inset(0.5, 0.5), true);
         }
 
-        // ===== 卡片主体内容 =====
+        // ===== 卡片正文 Body =====
+        // 对齐原版 EcoPaste `Item/index.tsx`：有备注时默认展示「铅笔图标 + 备注」，悬停即时切换展示原始内容
+        let note_trimmed = item.note.trim();
+        if !note_trimmed.is_empty() && !is_card_hovered {
+            let icon_r =
+                RectF::from_xywh(card.body_rect.left, card.body_rect.top + 3.0, 14.0, 14.0);
+            brush.SetColor(&p.text_secondary);
+            self.draw_icon_note_edit(rt, brush, icon_r);
+
+            let note_text_r = RectF::new(
+                card.body_rect.left + 18.0,
+                card.body_rect.top,
+                card.body_rect.right,
+                card.body_rect.bottom,
+            );
+            brush.SetColor(&p.text_primary);
+            self.draw_text_card_body(rt, brush, note_trimmed, note_text_r);
+            return;
+        }
+
         match item.clip_type {
             ClipType::Image => {
                 self.draw_image_card_body(rt, brush, card.body_rect, item, p, dpi_scale);
             }
-            ClipType::Text | ClipType::Html | ClipType::Rtf | ClipType::Files => {
+            ClipType::Files => {
+                self.draw_files_card_body(rt, brush, card.body_rect, item, p);
+            }
+            ClipType::Text | ClipType::Html | ClipType::Rtf => {
+                if item.subtype == "color" {
+                    if let Some((r, g, b)) = parse_hex_color(&item.value) {
+                        self.draw_color_card_body(
+                            rt,
+                            brush,
+                            card.body_rect,
+                            item.value.trim(),
+                            (r, g, b),
+                            p,
+                        );
+                        return;
+                    }
+                }
                 let preview = card_preview_text(item);
                 brush.SetColor(&p.text_primary);
                 self.draw_text_card_body(rt, brush, &preview, card.body_rect);
             }
         }
+    }
 
-        // OCR 识图单行摘要胶囊（图片卡专用）
-        if let Some(ocr_r) = card.ocr_rect {
-            brush.SetColor(&p.pill_subtle_bg);
-            rt.FillRoundedRectangle(&ocr_r.to_rounded(5.0), brush);
-            let single_line = item.search.trim().replace(['\r', '\n'], " ");
-            let label = format!("OCR · {single_line}");
-            brush.SetColor(&p.text_secondary);
-            draw_str(rt, &label, &self.formats.caption, ocr_r.inset(7.0, 0.0), brush);
+    /// 颜色值条目正文（对齐原版 `Text/index.tsx`：22px 50% 透明外圆 + 18px 实心内圆 + 色值文本）。
+    unsafe fn draw_color_card_body(
+        &self,
+        rt: &ID2D1HwndRenderTarget,
+        brush: &ID2D1SolidColorBrush,
+        body_rect: RectF,
+        value: &str,
+        rgb_val: (u8, u8, u8),
+        p: &ThemePalette,
+    ) {
+        let (r, g, b) = rgb_val;
+        let cx = body_rect.left + 11.0;
+        let cy = body_rect.top + 11.0;
+
+        brush.SetColor(&rgba(r, g, b, 0.5));
+        rt.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: pt(cx, cy),
+                radiusX: 11.0,
+                radiusY: 11.0,
+            },
+            brush,
+        );
+        brush.SetColor(&rgb(r, g, b));
+        rt.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: pt(cx, cy),
+                radiusX: 9.0,
+                radiusY: 9.0,
+            },
+            brush,
+        );
+
+        let text_r = RectF::new(
+            body_rect.left + 30.0,
+            body_rect.top,
+            body_rect.right,
+            (body_rect.top + 22.0).min(body_rect.bottom),
+        );
+        brush.SetColor(&p.text_primary);
+        draw_str(rt, value, &self.formats.body_single, text_r, brush);
+    }
+
+    /// 文件卡片正文（对齐原版 `File/index.tsx`：列出文件名，本地不存在时红字 + 删除线）。
+    unsafe fn draw_files_card_body(
+        &self,
+        rt: &ID2D1HwndRenderTarget,
+        brush: &ID2D1SolidColorBrush,
+        body_rect: RectF,
+        item: &ClipItem,
+        p: &ThemePalette,
+    ) {
+        let files = parse_files_json(&item.value);
+        if files.is_empty() {
+            brush.SetColor(&p.text_primary);
+            self.draw_text_card_body(rt, brush, &item.value, body_rect);
+            return;
         }
+        let max_rows = files.len().min(4);
+        let row_h = (body_rect.height() / 4.0).clamp(18.0, 22.0);
+        for (i, path) in files.iter().take(max_rows).enumerate() {
+            let y = body_rect.top + (i as f32) * row_h;
+            if y + 12.0 > body_rect.bottom {
+                break;
+            }
+            let exists = self.file_exists_cache.get(path).copied().unwrap_or(true);
+            let name = Path::new(path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(path.as_str());
 
-        // 用户备注胶囊
-        if let Some(note_r) = card.note_rect {
-            brush.SetColor(&p.accent_soft_bg);
-            rt.FillRoundedRectangle(&note_r.to_rounded(5.0), brush);
-            let label = format!("备注 · {}", item.note.trim());
-            brush.SetColor(&p.accent);
-            draw_str(rt, &label, &self.formats.caption, note_r.inset(7.0, 0.0), brush);
+            let icon_r = RectF::from_xywh(body_rect.left, y + (row_h - 13.0) * 0.5, 13.0, 13.0);
+            brush.SetColor(if exists {
+                &p.text_secondary
+            } else {
+                &p.danger
+            });
+            self.draw_icon_file(rt, brush, icon_r);
+
+            let text_r = RectF::new(
+                body_rect.left + 17.0,
+                y,
+                body_rect.right,
+                (y + row_h).min(body_rect.bottom),
+            );
+            let max_w = text_r.width().max(1.0);
+            let max_h = text_r.height().max(1.0);
+            brush.SetColor(if exists { &p.text_primary } else { &p.danger });
+
+            let utf16: Vec<u16> = name.encode_utf16().collect();
+            if let Ok(tlayout) = self.dwrite_factory.CreateTextLayout(
+                &utf16,
+                &self.formats.body_single,
+                max_w,
+                max_h,
+            ) {
+                rt.DrawTextLayout(
+                    pt(text_r.left, text_r.top),
+                    &tlayout,
+                    brush,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+                );
+                if !exists {
+                    let mut tm = DWRITE_TEXT_METRICS::default();
+                    let strike_w = if tlayout.GetMetrics(&mut tm).is_ok() {
+                        tm.width.min(max_w)
+                    } else {
+                        max_w
+                    };
+                    let mid_y = text_r.center_y();
+                    rt.DrawLine(
+                        pt(text_r.left, mid_y),
+                        pt(text_r.left + strike_w, mid_y),
+                        brush,
+                        1.0,
+                        None::<&ID2D1StrokeStyle>,
+                    );
+                }
+            } else {
+                draw_str(rt, name, &self.formats.body_single, text_r, brush);
+            }
         }
     }
 
@@ -1091,7 +1199,7 @@ impl D2dRenderer {
                 let mut fit_lines = 0usize;
                 let mut fit_u16_len = 0usize;
                 for lm in &metrics_buf[..valid_lines] {
-                    if fit_lines > 0 && used_h + lm.height > max_h + 0.5 {
+                    if fit_lines >= 4 || (fit_lines > 0 && used_h + lm.height > max_h + 0.5) {
                         break;
                     }
                     used_h += lm.height;
@@ -1179,17 +1287,12 @@ impl D2dRenderer {
                 let s = dpi_scale.max(1.0);
                 let natural_w_dip = ((px_sz.width as f32) / s).max(1.0);
                 let natural_h_dip = ((px_sz.height as f32) / s).max(1.0);
-                let draw_w = if natural_w_dip >= body_rect.width() * 0.45 {
-                    body_rect.width().min(natural_w_dip)
-                } else {
-                    body_rect.width().min(natural_w_dip * 1.5)
-                }
-                .max(1.0);
+                let draw_w = natural_w_dip.min(body_rect.width()).max(1.0);
                 let draw_h = body_rect
                     .height()
                     .min(draw_w * (natural_h_dip / natural_w_dip))
                     .max(1.0);
-                let dx = body_rect.left + (body_rect.width() - draw_w) * 0.5;
+                let dx = body_rect.left;
                 let dy = body_rect.top + (body_rect.height() - draw_h) * 0.5;
                 let draw_r = snap_rect_px(RectF::from_xywh(dx, dy, draw_w, draw_h), s);
                 let src_h = ((px_sz.width as f32) * (draw_r.height() / draw_r.width().max(1.0)))
@@ -1207,26 +1310,24 @@ impl D2dRenderer {
                     D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
                     Some(&src),
                 );
-                brush.SetColor(&p.image_border);
-                rt.DrawRectangle(&dst, brush, 1.0, None::<&ID2D1StrokeStyle>);
 
-                // 右上角克制半透明「长图」标签
-                let tag_w = 34.0_f32;
-                let tag_h = 18.0_f32;
-                if draw_r.width() >= tag_w + 12.0 && draw_r.height() >= tag_h + 10.0 {
+                // 右上角小巧「长图」标签
+                let tag_w = 32.0_f32;
+                let tag_h = 16.0_f32;
+                if draw_r.width() >= tag_w + 10.0 && draw_r.height() >= tag_h + 8.0 {
                     let tag_r = RectF::from_xywh(
-                        draw_r.right - tag_w - 6.0,
-                        draw_r.top + 6.0,
+                        draw_r.right - tag_w - 4.0,
+                        draw_r.top + 4.0,
                         tag_w,
                         tag_h,
                     );
                     brush.SetColor(&rgba(0x14, 0x18, 0x1F, 0.72));
-                    rt.FillRoundedRectangle(&tag_r.to_rounded(4.5), brush);
+                    rt.FillRoundedRectangle(&tag_r.to_rounded(4.0), brush);
                     brush.SetColor(&rgb(0xFF, 0xFF, 0xFF));
                     draw_str(rt, "长图", &self.formats.badge, tag_r, brush);
                 }
             } else {
-                let draw_r = fit_image_rect(body_rect, px_sz.width, px_sz.height, dpi_scale);
+                let draw_r = fit_image_rect_left(body_rect, px_sz.width, px_sz.height, dpi_scale);
                 if *has_alpha {
                     self.draw_checkerboard(rt, brush, draw_r, p);
                 }
@@ -1238,21 +1339,19 @@ impl D2dRenderer {
                     D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
                     None,
                 );
-                brush.SetColor(&p.image_border);
-                rt.DrawRectangle(&dst, brush, 1.0, None::<&ID2D1StrokeStyle>);
             }
         } else {
             let placeholder = if orig_ratio > 2.2 {
                 body_rect
             } else if item.width > 0 && item.height > 0 {
-                fit_image_rect(body_rect, item.width as u32, item.height as u32, dpi_scale)
+                fit_image_rect_left(body_rect, item.width as u32, item.height as u32, dpi_scale)
             } else {
                 body_rect
             };
             brush.SetColor(&p.pill_subtle_bg);
-            rt.FillRoundedRectangle(&placeholder.to_rounded(6.0), brush);
+            rt.FillRoundedRectangle(&placeholder.to_rounded(4.0), brush);
             brush.SetColor(&p.text_muted);
-            draw_str(rt, "加载缩略图...", &self.formats.caption_center, placeholder, brush);
+            draw_str(rt, "加载中...", &self.formats.caption_center, placeholder, brush);
         }
     }
 
@@ -1308,45 +1407,6 @@ impl D2dRenderer {
         draw_str(rt, msg, &self.formats.caption_center, box_r, brush);
     }
 
-    unsafe fn draw_status_bar(
-        &self,
-        rt: &ID2D1HwndRenderTarget,
-        brush: &ID2D1SolidColorBrush,
-        m: &LayoutMetrics,
-        state: &UiState,
-        cfg: &AppConfig,
-        p: &ThemePalette,
-    ) {
-        brush.SetColor(&p.divider);
-        rt.DrawLine(
-            pt(0.0, m.status_rect.top),
-            pt(m.width, m.status_rect.top),
-            brush,
-            1.0,
-            None::<&ID2D1StrokeStyle>,
-        );
-
-        let left_text = format!(
-            "共 {} 条 · 当前 {} 条",
-            format_count_commas(state.counts.all),
-            format_count_commas(state.total_filtered)
-        );
-        let paste_hint = if cfg.paste_trigger == PasteTrigger::SingleClick {
-            "单击粘贴"
-        } else {
-            "双击粘贴"
-        };
-        let right_text = format!("{paste_hint} · 空格预览 · {} 呼出", cfg.hotkey);
-
-        let mid = m.width * 0.48;
-        let left_r = RectF::new(12.0, m.status_rect.top, mid, m.status_rect.bottom);
-        let right_r = RectF::new(mid, m.status_rect.top, m.width - 12.0, m.status_rect.bottom);
-
-        brush.SetColor(&p.text_muted);
-        draw_str(rt, &left_text, &self.formats.caption, left_r, brush);
-        draw_str(rt, &right_text, &self.formats.caption_right, right_r, brush);
-    }
-
     unsafe fn draw_lightbox_overlay(
         &self,
         rt: &ID2D1HwndRenderTarget,
@@ -1372,7 +1432,7 @@ impl D2dRenderer {
             ch,
         );
 
-        let panel_rr = layout.panel_rect.to_rounded(12.0);
+        let panel_rr = layout.panel_rect.to_rounded(8.0);
         brush.SetColor(&p.surface_elevated);
         rt.FillRoundedRectangle(&panel_rr, brush);
         brush.SetColor(&p.card_border);
@@ -1388,19 +1448,29 @@ impl D2dRenderer {
             None::<&ID2D1StrokeStyle>,
         );
 
-        // 左侧元数据摘要
-        let type_str = display_type_label(&lb.item);
+        // 左侧元数据摘要（窄窗下省去冗余前缀保证尺寸与倍率完整可读）
         let meta = display_meta_summary(&lb.item);
         let zoom_s = lb.zoom_label();
-        let mut info = type_str;
-        if !meta.is_empty() {
-            info.push_str(" · ");
-            info.push_str(&meta);
-        }
-        if !zoom_s.is_empty() {
-            info.push_str(" · ");
-            info.push_str(&zoom_s);
-        }
+        let info = if layout.panel_rect.width() < 410.0 && lb.item.clip_type == ClipType::Image {
+            if lb.item.width > 0 && lb.item.height > 0 && !zoom_s.is_empty() {
+                format!("{}×{}  {}", lb.item.width, lb.item.height, zoom_s)
+            } else if !meta.is_empty() {
+                meta
+            } else {
+                display_type_label(&lb.item)
+            }
+        } else {
+            let mut s = display_type_label(&lb.item);
+            if !meta.is_empty() {
+                s.push_str("  ");
+                s.push_str(&meta);
+            }
+            if !zoom_s.is_empty() {
+                s.push_str("  ");
+                s.push_str(&zoom_s);
+            }
+            s
+        };
         brush.SetColor(&p.text_secondary);
         draw_str(rt, &info, &self.formats.meta, layout.info_rect, brush);
 
@@ -1550,7 +1620,7 @@ impl D2dRenderer {
             state.hotkey_registered,
         );
 
-        let panel_rr = layout.panel_rect.to_rounded(12.0);
+        let panel_rr = layout.panel_rect.to_rounded(8.0);
         brush.SetColor(&p.surface_elevated);
         rt.FillRoundedRectangle(&panel_rr, brush);
         brush.SetColor(&p.card_border);
@@ -1558,13 +1628,13 @@ impl D2dRenderer {
 
         // 顶栏标题与关闭图标
         let title_r = RectF::new(
-            layout.header_rect.left + 16.0,
+            layout.header_rect.left + 14.0,
             layout.header_rect.top,
             layout.close_x_rect.left - 8.0,
             layout.header_rect.bottom,
         );
         brush.SetColor(&p.text_primary);
-        draw_str(rt, "设置", &self.formats.title, title_r, brush);
+        draw_str(rt, "偏好设置", &self.formats.title, title_r, brush);
 
         let close_hov = state.hovered == HitZone::SettingsControl(SettingsAction::CloseHeader);
         self.draw_tool_pill(
@@ -1577,7 +1647,7 @@ impl D2dRenderer {
             p,
             |r, b, inner| {
                 b.SetColor(if close_hov { &p.danger } else { &p.text_secondary });
-                self.draw_icon_close(r, b, inner.inset(1.5, 1.5));
+                self.draw_icon_close(r, b, inner.inset(1.0, 1.0));
             },
         );
 
@@ -1596,7 +1666,7 @@ impl D2dRenderer {
 
         let data_dir_str = data_dir.to_string_lossy();
         for sec in &layout.sections {
-            let sec_rr = sec.card_rect.to_rounded(9.0);
+            let sec_rr = sec.card_rect.to_rounded(6.0);
             brush.SetColor(&p.surface_section);
             rt.FillRoundedRectangle(&sec_rr, brush);
             brush.SetColor(&p.card_border);
@@ -1661,19 +1731,19 @@ impl D2dRenderer {
                         }
 
                         brush.SetColor(&p.pill_subtle_bg);
-                        rt.FillRoundedRectangle(&track_rect.to_rounded(7.0), brush);
+                        rt.FillRoundedRectangle(&track_rect.to_rounded(6.0), brush);
 
                         for seg in segments {
                             let seg_hov =
                                 state.hovered == HitZone::SettingsControl(seg.action);
                             if seg.active {
                                 brush.SetColor(&p.accent);
-                                rt.FillRoundedRectangle(&seg.rect.to_rounded(5.5), brush);
+                                rt.FillRoundedRectangle(&seg.rect.to_rounded(4.0), brush);
                                 brush.SetColor(&p.accent_text_on_fill);
                             } else {
                                 if seg_hov {
                                     brush.SetColor(&p.pill_hover_bg);
-                                    rt.FillRoundedRectangle(&seg.rect.to_rounded(5.5), brush);
+                                    rt.FillRoundedRectangle(&seg.rect.to_rounded(4.0), brush);
                                 }
                                 brush.SetColor(if seg_hov {
                                     &p.text_primary
@@ -1817,9 +1887,9 @@ impl D2dRenderer {
             None::<&ID2D1StrokeStyle>,
         );
 
-        let foot_hint = format!("{} 呼出 · 修改实时保存 · Esc 返回", cfg.hotkey);
+        let foot_hint = format!("{} 呼出 · Esc 返回", cfg.hotkey);
         let hint_r = RectF::new(
-            layout.footer_rect.left + 16.0,
+            layout.footer_rect.left + 14.0,
             layout.footer_rect.top,
             layout.done_btn_rect.left - 8.0,
             layout.footer_rect.bottom,
@@ -1829,7 +1899,7 @@ impl D2dRenderer {
 
         let done_hov = state.hovered == HitZone::SettingsControl(SettingsAction::CloseDone);
         brush.SetColor(if done_hov { &p.accent_hover } else { &p.accent });
-        rt.FillRoundedRectangle(&layout.done_btn_rect.to_rounded(7.0), brush);
+        rt.FillRoundedRectangle(&layout.done_btn_rect.to_rounded(6.0), brush);
         brush.SetColor(&p.accent_text_on_fill);
         draw_str(rt, "完成", &self.formats.button, layout.done_btn_rect, brush);
     }
@@ -1851,7 +1921,7 @@ impl D2dRenderer {
             state.viewport_w,
             state.viewport_h,
         );
-        let rr = layout.menu_rect.to_rounded(9.0);
+        let rr = layout.menu_rect.to_rounded(8.0);
         brush.SetColor(&p.surface_elevated);
         rt.FillRoundedRectangle(&rr, brush);
         brush.SetColor(&p.card_border);
@@ -1865,7 +1935,7 @@ impl D2dRenderer {
                 } else {
                     &p.pill_hover_bg
                 });
-                rt.FillRoundedRectangle(&rect.to_rounded(6.0), brush);
+                rt.FillRoundedRectangle(&rect.to_rounded(4.0), brush);
             }
             brush.SetColor(if *is_danger {
                 &p.danger
@@ -1892,31 +1962,41 @@ impl D2dRenderer {
         rt.FillRectangle(&full, brush);
 
         let m = compute_modal_layout(state.viewport_w, state.viewport_h, false, cfg.font_scale);
-        let rr = m.card_rect.to_rounded(12.0);
+        let rr = m.card_rect.to_rounded(8.0);
         brush.SetColor(&p.surface_elevated);
         rt.FillRoundedRectangle(&rr, brush);
         brush.SetColor(&p.card_border);
         rt.DrawRoundedRectangle(&rr, brush, 1.0, None::<&ID2D1StrokeStyle>);
 
-        let title_r = RectF::new(m.card_rect.left + 18.0, m.card_rect.top + 14.0, m.card_rect.right - 18.0, m.card_rect.top + 38.0);
+        let title_r = RectF::new(
+            m.card_rect.left + 16.0,
+            m.card_rect.top + 14.0,
+            m.card_rect.right - 16.0,
+            m.card_rect.top + 36.0,
+        );
         brush.SetColor(&p.text_primary);
-        draw_str(rt, "确认删除该条记录？", &self.formats.title, title_r, brush);
+        draw_str(rt, "确定要删除此项吗？", &self.formats.title, title_r, brush);
 
-        let desc_r = RectF::new(m.card_rect.left + 18.0, m.card_rect.top + 46.0, m.card_rect.right - 18.0, m.cancel_rect.top - 10.0);
+        let desc_r = RectF::new(
+            m.card_rect.left + 16.0,
+            m.card_rect.top + 44.0,
+            m.card_rect.right - 16.0,
+            m.cancel_rect.top - 10.0,
+        );
         brush.SetColor(&p.text_secondary);
         draw_str(rt, &confirm.preview, &self.formats.body, desc_r, brush);
 
         let cancel_hov = state.hovered == HitZone::ModalCancel;
         brush.SetColor(if cancel_hov { &p.pill_hover_bg } else { &p.pill_subtle_bg });
-        rt.FillRoundedRectangle(&m.cancel_rect.to_rounded(7.0), brush);
+        rt.FillRoundedRectangle(&m.cancel_rect.to_rounded(6.0), brush);
         brush.SetColor(&p.text_primary);
         draw_str(rt, "取消", &self.formats.button, m.cancel_rect, brush);
 
         let confirm_hov = state.hovered == HitZone::ModalConfirm;
         brush.SetColor(if confirm_hov { &p.danger_hover } else { &p.danger });
-        rt.FillRoundedRectangle(&m.confirm_rect.to_rounded(7.0), brush);
+        rt.FillRoundedRectangle(&m.confirm_rect.to_rounded(6.0), brush);
         brush.SetColor(&p.accent_text_on_fill);
-        draw_str(rt, "确认删除", &self.formats.button, m.confirm_rect, brush);
+        draw_str(rt, "确定", &self.formats.button, m.confirm_rect, brush);
     }
 
     unsafe fn draw_note_editor_modal(
@@ -1932,34 +2012,52 @@ impl D2dRenderer {
         rt.FillRectangle(&full, brush);
 
         let m = compute_modal_layout(state.viewport_w, state.viewport_h, true, cfg.font_scale);
-        let rr = m.card_rect.to_rounded(12.0);
+        let rr = m.card_rect.to_rounded(8.0);
         brush.SetColor(&p.surface_elevated);
         rt.FillRoundedRectangle(&rr, brush);
         brush.SetColor(&p.card_border);
         rt.DrawRoundedRectangle(&rr, brush, 1.0, None::<&ID2D1StrokeStyle>);
 
-        let title_r = RectF::new(m.card_rect.left + 18.0, m.card_rect.top + 14.0, m.card_rect.right - 18.0, m.card_rect.top + 38.0);
+        let title_r = RectF::new(
+            m.card_rect.left + 16.0,
+            m.card_rect.top + 14.0,
+            m.card_rect.right - 16.0,
+            m.card_rect.top + 36.0,
+        );
         brush.SetColor(&p.text_primary);
-        draw_str(rt, "编辑条目备注", &self.formats.title, title_r, brush);
+        draw_str(rt, "备注", &self.formats.title, title_r, brush);
 
-        // 输入框视觉外框（内部由原生子 note_edit 承接中文输入法）
-        let in_rr = m.input_rect.to_rounded(7.0);
-        brush.SetColor(&p.surface_section);
+        // Ant Design Input 风格外框（2px 柔蓝外晕 + 1px 锐利蓝边，内部由原生子 note_edit 承接中文输入法）
+        let ring_r = m.input_rect.expand(1.0, 1.0);
+        brush.SetColor(&p.focus_ring);
+        rt.DrawRoundedRectangle(
+            &ring_r.to_rounded(5.0),
+            brush,
+            2.0,
+            None::<&ID2D1StrokeStyle>,
+        );
+        let in_rr = m.input_rect.to_rounded(4.0);
+        brush.SetColor(&p.search_bg);
         rt.FillRoundedRectangle(&in_rr, brush);
-        brush.SetColor(&p.accent);
-        rt.DrawRoundedRectangle(&in_rr, brush, 1.5, None::<&ID2D1StrokeStyle>);
+        brush.SetColor(&p.search_focus_border);
+        rt.DrawRoundedRectangle(
+            &m.input_rect.inset(0.5, 0.5).to_rounded(3.5),
+            brush,
+            1.0,
+            None::<&ID2D1StrokeStyle>,
+        );
 
         let cancel_hov = state.hovered == HitZone::ModalCancel;
         brush.SetColor(if cancel_hov { &p.pill_hover_bg } else { &p.pill_subtle_bg });
-        rt.FillRoundedRectangle(&m.cancel_rect.to_rounded(7.0), brush);
+        rt.FillRoundedRectangle(&m.cancel_rect.to_rounded(6.0), brush);
         brush.SetColor(&p.text_primary);
         draw_str(rt, "取消", &self.formats.button, m.cancel_rect, brush);
 
         let confirm_hov = state.hovered == HitZone::ModalConfirm;
         brush.SetColor(if confirm_hov { &p.accent_hover } else { &p.accent });
-        rt.FillRoundedRectangle(&m.confirm_rect.to_rounded(7.0), brush);
+        rt.FillRoundedRectangle(&m.confirm_rect.to_rounded(6.0), brush);
         brush.SetColor(&p.accent_text_on_fill);
-        draw_str(rt, "保存备注", &self.formats.button, m.confirm_rect, brush);
+        draw_str(rt, "保存", &self.formats.button, m.confirm_rect, brush);
     }
 
     unsafe fn draw_toast(
@@ -1971,11 +2069,11 @@ impl D2dRenderer {
         msg: &str,
         p: &ThemePalette,
     ) {
-        let est_w = ((msg.chars().count() as f32) * 12.5 + 30.0).clamp(96.0, client_w - 40.0);
-        let y = (client_h - STATUS_H - 42.0).max(16.0);
-        let rect = RectF::from_xywh((client_w - est_w) * 0.5, y, est_w, 30.0);
+        let est_w = ((msg.chars().count() as f32) * 12.0 + 28.0).clamp(88.0, client_w - 32.0);
+        let y = (client_h - 46.0).max(16.0);
+        let rect = RectF::from_xywh((client_w - est_w) * 0.5, y, est_w, 28.0);
         brush.SetColor(&p.toast_bg);
-        rt.FillRoundedRectangle(&rect.to_rounded(15.0), brush);
+        rt.FillRoundedRectangle(&rect.to_rounded(14.0), brush);
         brush.SetColor(&p.toast_text);
         draw_str(rt, msg, &self.formats.button, rect, brush);
     }
@@ -1988,8 +2086,8 @@ impl D2dRenderer {
         brush: &ID2D1SolidColorBrush,
         r: RectF,
     ) {
-        let cx = r.left + r.width() * 0.44;
-        let cy = r.top + r.height() * 0.44;
+        let cx = r.left + r.width() * 0.43;
+        let cy = r.top + r.height() * 0.43;
         let rad = r.width().min(r.height()) * 0.31;
         rt.DrawEllipse(
             &D2D1_ELLIPSE {
@@ -1998,15 +2096,15 @@ impl D2dRenderer {
                 radiusY: rad,
             },
             brush,
-            1.5,
+            1.25,
             &self.stroke_round,
         );
         let d = rad * 0.72;
         rt.DrawLine(
             pt(cx + d, cy + d),
-            pt(r.right - 1.5, r.bottom - 1.5),
+            pt(r.right - 1.2, r.bottom - 1.2),
             brush,
-            1.6,
+            1.35,
             &self.stroke_round,
         );
     }
@@ -2017,8 +2115,8 @@ impl D2dRenderer {
         brush: &ID2D1SolidColorBrush,
         r: RectF,
     ) {
-        rt.DrawLine(pt(r.left, r.top), pt(r.right, r.bottom), brush, 1.6, &self.stroke_round);
-        rt.DrawLine(pt(r.right, r.top), pt(r.left, r.bottom), brush, 1.6, &self.stroke_round);
+        rt.DrawLine(pt(r.left, r.top), pt(r.right, r.bottom), brush, 1.5, &self.stroke_round);
+        rt.DrawLine(pt(r.right, r.top), pt(r.left, r.bottom), brush, 1.5, &self.stroke_round);
     }
 
     unsafe fn draw_icon_pin(
@@ -2030,113 +2128,38 @@ impl D2dRenderer {
     ) {
         let w = r.width();
         let h = r.height();
-        let p = |ux: f32, uy: f32| pt(r.left + ux * w, r.top + uy * h);
+        let cx = r.center_x();
+        let cy = r.center_y();
+        // 对齐原版 EcoPaste `Pin/index.tsx`：未置顶时逆时针旋转 -45°，置顶后竖直 0°
+        let angle = if pinned { 0.0_f32 } else { -PI * 0.25 };
+        let (sin_a, cos_a) = angle.sin_cos();
+        let p = |ux: f32, uy: f32| {
+            let dx = (ux - 0.5) * w;
+            let dy = (uy - 0.5) * h;
+            pt(cx + dx * cos_a - dy * sin_a, cy + dx * sin_a + dy * cos_a)
+        };
 
-        // 倾斜 45 度现代图钉几何（头部 + 托盘 + 针尖）
         if let Ok(geo) = self.d2d_factory.CreatePathGeometry() {
             if let Ok(sink) = geo.Open() {
                 let pts = [
-                    p(0.62, 0.12),
-                    p(0.88, 0.38),
-                    p(0.76, 0.50),
-                    p(0.68, 0.45),
-                    p(0.55, 0.58),
-                    p(0.63, 0.72),
-                    p(0.54, 0.80),
-                    p(0.20, 0.46),
-                    p(0.28, 0.37),
-                    p(0.42, 0.45),
-                    p(0.55, 0.32),
-                    p(0.50, 0.24),
+                    p(0.32, 0.14),
+                    p(0.68, 0.14),
+                    p(0.64, 0.24),
+                    p(0.64, 0.44),
+                    p(0.76, 0.56),
+                    p(0.24, 0.56),
+                    p(0.36, 0.44),
+                    p(0.36, 0.24),
                 ];
-                sink.BeginFigure(
-                    pts[0],
-                    if pinned {
-                        D2D1_FIGURE_BEGIN_FILLED
-                    } else {
-                        D2D1_FIGURE_BEGIN_HOLLOW
-                    },
-                );
+                sink.BeginFigure(pts[0], D2D1_FIGURE_BEGIN_HOLLOW);
                 sink.AddLines(&pts[1..]);
                 sink.EndFigure(D2D1_FIGURE_END_CLOSED);
                 if sink.Close().is_ok() {
-                    if pinned {
-                        rt.FillGeometry(&geo, brush, None::<&ID2D1Brush>);
-                    } else {
-                        rt.DrawGeometry(&geo, brush, 1.35, &self.stroke_round);
-                    }
+                    rt.DrawGeometry(&geo, brush, 1.35, &self.stroke_round);
                 }
             }
         }
-        // 针尖
-        rt.DrawLine(p(0.37, 0.63), p(0.12, 0.88), brush, 1.5, &self.stroke_round);
-    }
-
-    unsafe fn draw_icon_sun_moon(
-        &self,
-        rt: &ID2D1HwndRenderTarget,
-        brush: &ID2D1SolidColorBrush,
-        r: RectF,
-        is_dark: bool,
-    ) {
-        let cx = r.center_x();
-        let cy = r.center_y();
-        let unit = r.width().min(r.height()) * 0.5;
-
-        if is_dark {
-            // 太阳图标：中心圆 + 8 条光线
-            let core_r = unit * 0.44;
-            rt.DrawEllipse(
-                &D2D1_ELLIPSE {
-                    point: pt(cx, cy),
-                    radiusX: core_r,
-                    radiusY: core_r,
-                },
-                brush,
-                1.4,
-                &self.stroke_round,
-            );
-            for i in 0..8 {
-                let a = (i as f32) * (PI * 0.25);
-                let (s, c) = a.sin_cos();
-                rt.DrawLine(
-                    pt(cx + c * unit * 0.72, cy + s * unit * 0.72),
-                    pt(cx + c * unit * 0.98, cy + s * unit * 0.98),
-                    brush,
-                    1.35,
-                    &self.stroke_round,
-                );
-            }
-        } else {
-            // 弯月矢量几何（两圆差集精确生成封闭新月，零尖刺折角）
-            let outer_r = unit * 0.86;
-            let cut_r = outer_r * 0.88;
-            let outer_ellipse = D2D1_ELLIPSE {
-                point: pt(cx, cy),
-                radiusX: outer_r,
-                radiusY: outer_r,
-            };
-            let cut_ellipse = D2D1_ELLIPSE {
-                point: pt(cx + outer_r * 0.36, cy - outer_r * 0.34),
-                radiusX: cut_r,
-                radiusY: cut_r,
-            };
-            if let (Ok(g_outer), Ok(g_cut), Ok(path)) = (
-                self.d2d_factory.CreateEllipseGeometry(&outer_ellipse),
-                self.d2d_factory.CreateEllipseGeometry(&cut_ellipse),
-                self.d2d_factory.CreatePathGeometry(),
-            ) {
-                if let Ok(sink) = path.Open() {
-                    if g_outer
-                        .CombineWithGeometry(&g_cut, D2D1_COMBINE_MODE_EXCLUDE, None, 0.25, &sink)
-                        .is_ok()
-                        && sink.Close().is_ok()
-                    {
-                        rt.DrawGeometry(&path, brush, 1.35, &self.stroke_round);
-                    }
-                }
-            }
-        }
+        rt.DrawLine(p(0.50, 0.56), p(0.50, 0.88), brush, 1.4, &self.stroke_round);
     }
 
     unsafe fn draw_icon_gear(
@@ -2151,11 +2174,11 @@ impl D2dRenderer {
         rt.DrawEllipse(
             &D2D1_ELLIPSE {
                 point: pt(cx, cy),
-                radiusX: unit * 0.32,
-                radiusY: unit * 0.32,
+                radiusX: unit * 0.30,
+                radiusY: unit * 0.30,
             },
             brush,
-            1.35,
+            1.3,
             &self.stroke_round,
         );
         rt.DrawEllipse(
@@ -2165,7 +2188,7 @@ impl D2dRenderer {
                 radiusY: unit * 0.68,
             },
             brush,
-            1.35,
+            1.3,
             &self.stroke_round,
         );
         for i in 0..8 {
@@ -2173,55 +2196,76 @@ impl D2dRenderer {
             let (s, c) = a.sin_cos();
             rt.DrawLine(
                 pt(cx + c * unit * 0.68, cy + s * unit * 0.68),
-                pt(cx + c * unit * 0.98, cy + s * unit * 0.98),
+                pt(cx + c * unit * 0.96, cy + s * unit * 0.96),
                 brush,
-                1.65,
+                1.5,
                 &self.stroke_round,
             );
         }
     }
 
-    unsafe fn draw_icon_eye(
+    unsafe fn draw_icon_note_edit(
         &self,
         rt: &ID2D1HwndRenderTarget,
         brush: &ID2D1SolidColorBrush,
         r: RectF,
     ) {
-        let cx = r.center_x();
-        let cy = r.center_y();
-        let rx = r.width() * 0.48;
-        let ry = r.height() * 0.32;
+        let w = r.width();
+        let h = r.height();
+        let p = |ux: f32, uy: f32| pt(r.left + ux * w, r.top + uy * h);
+
+        // 记事本缺角外框
         if let Ok(geo) = self.d2d_factory.CreatePathGeometry() {
             if let Ok(sink) = geo.Open() {
-                let mut pts = Vec::with_capacity(20);
-                let steps = 10;
-                for i in 0..=steps {
-                    let u = -1.0 + 2.0 * (i as f32 / steps as f32);
-                    let y_off = -(1.0 - u * u) * ry;
-                    pts.push(pt(cx + u * rx, cy + y_off));
+                let pts = [
+                    p(0.54, 0.16),
+                    p(0.18, 0.16),
+                    p(0.18, 0.86),
+                    p(0.84, 0.86),
+                    p(0.84, 0.48),
+                ];
+                sink.BeginFigure(pts[0], D2D1_FIGURE_BEGIN_HOLLOW);
+                sink.AddLines(&pts[1..]);
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                if sink.Close().is_ok() {
+                    rt.DrawGeometry(&geo, brush, 1.25, &self.stroke_round);
                 }
-                for i in (0..=steps).rev() {
-                    let u = -1.0 + 2.0 * (i as f32 / steps as f32);
-                    let y_off = (1.0 - u * u) * ry;
-                    pts.push(pt(cx + u * rx, cy + y_off));
-                }
+            }
+        }
+        // 右上角斜向铅笔
+        rt.DrawLine(p(0.46, 0.56), p(0.86, 0.16), brush, 1.4, &self.stroke_round);
+        rt.DrawLine(p(0.40, 0.62), p(0.48, 0.54), brush, 1.2, &self.stroke_round);
+    }
+
+    unsafe fn draw_icon_file(
+        &self,
+        rt: &ID2D1HwndRenderTarget,
+        brush: &ID2D1SolidColorBrush,
+        r: RectF,
+    ) {
+        let w = r.width();
+        let h = r.height();
+        let p = |ux: f32, uy: f32| pt(r.left + ux * w, r.top + uy * h);
+
+        if let Ok(geo) = self.d2d_factory.CreatePathGeometry() {
+            if let Ok(sink) = geo.Open() {
+                let pts = [
+                    p(0.22, 0.12),
+                    p(0.60, 0.12),
+                    p(0.82, 0.34),
+                    p(0.82, 0.88),
+                    p(0.22, 0.88),
+                ];
                 sink.BeginFigure(pts[0], D2D1_FIGURE_BEGIN_HOLLOW);
                 sink.AddLines(&pts[1..]);
                 sink.EndFigure(D2D1_FIGURE_END_CLOSED);
                 if sink.Close().is_ok() {
-                    rt.DrawGeometry(&geo, brush, 1.35, &self.stroke_round);
+                    rt.DrawGeometry(&geo, brush, 1.2, &self.stroke_round);
                 }
             }
         }
-        let pupil = r.width().min(r.height()) * 0.16;
-        rt.FillEllipse(
-            &D2D1_ELLIPSE {
-                point: pt(cx, cy),
-                radiusX: pupil,
-                radiusY: pupil,
-            },
-            brush,
-        );
+        rt.DrawLine(p(0.58, 0.14), p(0.58, 0.35), brush, 1.15, &self.stroke_round);
+        rt.DrawLine(p(0.58, 0.35), p(0.80, 0.35), brush, 1.15, &self.stroke_round);
     }
 
     unsafe fn draw_icon_copy(

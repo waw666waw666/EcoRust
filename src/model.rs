@@ -501,27 +501,27 @@ pub fn display_type_label(item: &ClipItem) -> String {
     match item.clip_type {
         ClipType::Text => "纯文本".to_string(),
         ClipType::Html => "HTML".to_string(),
-        ClipType::Rtf => "RTF".to_string(),
+        ClipType::Rtf => "富文本".to_string(),
         ClipType::Image => "图片".to_string(),
         ClipType::Files => {
             let n = parse_files_json(&item.value).len().max(1);
-            format!("{n} 个文件")
+            format!("{n}个文件（夹）")
         }
     }
 }
 
-/// 卡片顶部元数据摘要（字数 / 分辨率与大小）。
+/// 卡片顶部元数据摘要（严格对齐原版 EcoPaste 顺序与文案：大小 / 尺寸 / 字符数，用双空格隔开无圆点）。
 pub fn display_meta_summary(item: &ClipItem) -> String {
     match item.clip_type {
         ClipType::Image => {
             let mut parts = Vec::new();
-            if item.width > 0 && item.height > 0 {
-                parts.push(format!("{}×{}", item.width, item.height));
-            }
             if item.count > 0 {
                 parts.push(format_bytes_zh(item.count as u64));
             }
-            parts.join(" · ")
+            if item.width > 0 && item.height > 0 {
+                parts.push(format!("{}×{}", item.width, item.height));
+            }
+            parts.join("  ")
         }
         ClipType::Files => {
             if item.count > 0 {
@@ -538,7 +538,7 @@ pub fn display_meta_summary(item: &ClipItem) -> String {
             } else {
                 item.value.chars().count()
             };
-            format!("{chars} 字符")
+            format!("{chars}个字符")
         }
     }
 }

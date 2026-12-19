@@ -73,9 +73,9 @@ impl Default for AppConfig {
             theme: ThemeMode::Auto,
             hotkey: "Alt+V".to_string(),
             paste_trigger: PasteTrigger::DoubleClick,
-            auto_focus_search: true,
-            clear_search_on_show: true,
-            back_top_on_show: true,
+            auto_focus_search: false,
+            clear_search_on_show: false,
+            back_top_on_show: false,
             delete_confirm: true,
             auto_sort: true,
             ocr_enabled: true,
@@ -84,9 +84,9 @@ impl Default for AppConfig {
             pinned: false,
             window_x: None,
             window_y: None,
-            window_width: 480,
-            window_height: 760,
-            card_thumb_height: 180,
+            window_width: 372,
+            window_height: 636,
+            card_thumb_height: 120,
             font_scale: 1.0,
             max_count: 0,
             retention_days: 0,
@@ -141,9 +141,9 @@ impl AppConfig {
     }
 
     pub fn clamp(&mut self) {
-        self.window_width = self.window_width.clamp(380, 1280);
+        self.window_width = self.window_width.clamp(360, 1280);
         self.window_height = self.window_height.clamp(460, 1400);
-        self.card_thumb_height = self.card_thumb_height.clamp(96, 240);
+        self.card_thumb_height = self.card_thumb_height.clamp(120, 240);
         if !self.font_scale.is_finite() {
             self.font_scale = 1.0;
         }

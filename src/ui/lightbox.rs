@@ -379,14 +379,14 @@ impl LightboxLayout {
         text_content_height: f32,
     ) -> Self {
         let is_image = clip_type == ClipType::Image;
-        let pad = 14.0_f32;
+        let pad = 10.0_f32;
         let panel_rect = RectF::new(
             pad,
             pad,
             (client_w - pad).max(pad + 260.0),
             (client_h - pad).max(pad + 240.0),
         );
-        let toolbar_h = 44.0_f32;
+        let toolbar_h = 40.0_f32;
         let toolbar_rect = RectF::new(
             panel_rect.left,
             panel_rect.top,
@@ -394,16 +394,25 @@ impl LightboxLayout {
             panel_rect.top + toolbar_h,
         );
 
-        // 图片模式紧凑按钮阈值提高至 520 DIP，确保默认 480 DIP 窗宽下缩放倍率与文件大小不被裁断
+        // 适配 372×636 紧凑窗宽与宽窗两档按钮密度，确保左侧像素尺寸与缩放倍率完整展示
+        let narrow = panel_rect.width() < 410.0;
         let compact_img = panel_rect.width() < 520.0;
         let compact_txt = panel_rect.width() < 430.0;
-        let btn_h = 26.0_f32;
+        let btn_h = 24.0_f32;
         let btn_y = toolbar_rect.top + (toolbar_h - btn_h) * 0.5;
-        let gap = 5.0_f32;
+        let gap = if narrow { 4.0_f32 } else { 5.0_f32 };
 
-        // 从右向左排列顶部操作胶囊，保证绝不挤占或溢出；纯文本条目隐藏重复的「纯文本复制」
+        // 从右向左排列顶部操作按钮，保证绝不挤占或溢出；纯文本条目隐藏重复的「纯文本复制」
         let specs: Vec<(LightboxAction, &'static str, f32, bool)> = if is_image {
-            if compact_img {
+            if narrow {
+                vec![
+                    (LightboxAction::Close, "关闭", 38.0, false),
+                    (LightboxAction::CopyFull, "复制", 38.0, true),
+                    (LightboxAction::RunOcr, "OCR", 38.0, false),
+                    (LightboxAction::ZoomActual, "1:1", 32.0, false),
+                    (LightboxAction::ZoomFit, "适应", 38.0, false),
+                ]
+            } else if compact_img {
                 vec![
                     (LightboxAction::Close, "关闭", 44.0, false),
                     (LightboxAction::CopyFull, "复制", 44.0, true),
@@ -423,8 +432,8 @@ impl LightboxLayout {
         } else if clip_type == ClipType::Text {
             if compact_txt {
                 vec![
-                    (LightboxAction::Close, "关闭", 46.0, false),
-                    (LightboxAction::CopyFull, "复制全文", 66.0, true),
+                    (LightboxAction::Close, "关闭", 44.0, false),
+                    (LightboxAction::CopyFull, "复制全文", 62.0, true),
                 ]
             } else {
                 vec![
@@ -434,9 +443,9 @@ impl LightboxLayout {
             }
         } else if compact_txt {
             vec![
-                (LightboxAction::Close, "关闭", 46.0, false),
-                (LightboxAction::CopyPlain, "纯文本", 54.0, false),
-                (LightboxAction::CopyFull, "复制全文", 66.0, true),
+                (LightboxAction::Close, "关闭", 44.0, false),
+                (LightboxAction::CopyPlain, "纯文本", 50.0, false),
+                (LightboxAction::CopyFull, "复制全文", 62.0, true),
             ]
         } else {
             vec![
@@ -446,7 +455,7 @@ impl LightboxLayout {
             ]
         };
 
-        let mut cursor_r = toolbar_rect.right - 12.0;
+        let mut cursor_r = toolbar_rect.right - 10.0;
         let mut buttons = Vec::with_capacity(specs.len());
         for (action, label, w, is_primary) in specs {
             let rect = RectF::from_xywh(cursor_r - w, btn_y, w, btn_h);
@@ -456,7 +465,7 @@ impl LightboxLayout {
         buttons.reverse();
 
         let info_rect = RectF::new(
-            toolbar_rect.left + 12.0,
+            toolbar_rect.left + 10.0,
             toolbar_rect.top + 4.0,
             (cursor_r - 4.0).max(toolbar_rect.left + 40.0),
             toolbar_rect.bottom - 4.0,

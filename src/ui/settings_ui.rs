@@ -1,11 +1,13 @@
-//! 主题化设置浮层布局与交互控件定义（遵循 `wawlove`：1080p@150% 首屏均衡零滚动条、自定义分段胶囊与开关）。
+//! 主题化设置浮层布局与交互控件定义（适配 EcoPaste v0.5.0 `372×636` 默认紧凑窗宽，首屏均衡零滚动条）。
 
 use crate::config::{AppConfig, PasteTrigger, ThemeMode};
 
 use super::layout::{HitZone, RectF, SCROLLBAR_W};
 
-/// 内置可选呼出热键预设。
+/// 内置可选呼出热键预设（配置写入与系统注册均使用完整按键名）。
 pub const HOTKEY_PRESETS: [&str; 4] = ["Alt+V", "Ctrl+Shift+V", "Alt+C", "Ctrl+Alt+V"];
+/// 窄窗分段胶囊紧凑展示文案（防止 `372 DIP` 默认窗宽挤爆截断）。
+const HOTKEY_SHORT_LABELS: [&str; 4] = ["Alt+V", "C+S+V", "Alt+C", "C+A+V"];
 
 /// 设置页所有可执行动作（全部即时持久化到 `config.toml` 并热生效）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,15 +100,15 @@ impl SettingsLayout {
         scroll_y: f32,
         hotkey_registered: bool,
     ) -> Self {
-        let pad = 10.0_f32;
+        let pad = 8.0_f32;
         let panel_rect = RectF::new(
             pad,
             pad,
             (client_w - pad).max(pad + 300.0),
             (client_h - pad).max(pad + 320.0),
         );
-        let header_h = 40.0_f32;
-        let footer_h = 42.0_f32;
+        let header_h = 38.0_f32;
+        let footer_h = 40.0_f32;
         let header_rect = RectF::new(
             panel_rect.left,
             panel_rect.top,
@@ -114,10 +116,10 @@ impl SettingsLayout {
             panel_rect.top + header_h,
         );
         let close_x_rect = RectF::from_xywh(
-            panel_rect.right - 10.0 - 26.0,
-            panel_rect.top + (header_h - 26.0) * 0.5,
-            26.0,
-            26.0,
+            panel_rect.right - 10.0 - 24.0,
+            panel_rect.top + (header_h - 24.0) * 0.5,
+            24.0,
+            24.0,
         );
         let footer_rect = RectF::new(
             panel_rect.left,
@@ -126,10 +128,10 @@ impl SettingsLayout {
             panel_rect.bottom,
         );
         let done_btn_rect = RectF::from_xywh(
-            footer_rect.right - 12.0 - 74.0,
-            footer_rect.top + (footer_h - 28.0) * 0.5,
-            74.0,
-            28.0,
+            footer_rect.right - 12.0 - 68.0,
+            footer_rect.top + (footer_h - 26.0) * 0.5,
+            68.0,
+            26.0,
         );
 
         let body_viewport = RectF::new(
@@ -139,28 +141,28 @@ impl SettingsLayout {
             footer_rect.top,
         );
 
-        // 紧凑均衡排版：总高度 507 DIP <= 508 DIP，在 1080p@150%（656 DIP 窗高）下首屏零滚动条
-        let top_pad = 6.0_f32;
-        let bottom_pad = 6.0_f32;
-        let sec_gap = 7.0_f32;
-        let sec_title_h = 21.0_f32;
+        // 紧凑均衡排版：总高度 521 DIP <= 542 DIP，在 372×636 默认窗口下首屏饱满零滚动条
+        let top_pad = 8.0_f32;
+        let bottom_pad = 8.0_f32;
+        let sec_gap = 8.0_f32;
+        let sec_title_h = 22.0_f32;
         let sec_bottom_pad = 2.0_f32;
         let seg_row_h = 32.0_f32;
-        let toggle_row_h = 26.0_f32;
-        let path_row_h = 42.0_f32;
+        let toggle_row_h = 27.0_f32;
+        let path_row_h = 40.0_f32;
         let status_row_h = 28.0_f32;
 
-        let s1_h = sec_title_h + seg_row_h * 3.0 + sec_bottom_pad; // 119
-        let s2_h = sec_title_h + seg_row_h * 2.0 + toggle_row_h * 5.0 + sec_bottom_pad; // 217
-        let s3_h = sec_title_h + toggle_row_h * 2.0 + path_row_h + status_row_h + sec_bottom_pad; // 145
-        let content_height = top_pad + s1_h + sec_gap + s2_h + sec_gap + s3_h + bottom_pad; // 507
+        let s1_h = sec_title_h + seg_row_h * 3.0 + sec_bottom_pad; // 120
+        let s2_h = sec_title_h + seg_row_h * 2.0 + toggle_row_h * 5.0 + sec_bottom_pad; // 223
+        let s3_h = sec_title_h + toggle_row_h * 2.0 + path_row_h + status_row_h + sec_bottom_pad; // 146
+        let content_height = top_pad + s1_h + sec_gap + s2_h + sec_gap + s3_h + bottom_pad; // 521
 
         let vp_h = body_viewport.height().max(1.0);
         let max_scroll = (content_height - vp_h).max(0.0);
         let clamped_scroll = scroll_y.clamp(0.0, max_scroll);
 
-        let card_l = panel_rect.left + 10.0;
-        let card_r = panel_rect.right - 10.0;
+        let card_l = panel_rect.left + 8.0;
+        let card_r = panel_rect.right - 8.0;
         let inner_l = card_l + 10.0;
         let inner_r = card_r - 10.0;
         let row_w = (inner_r - inner_l).max(200.0);
@@ -172,30 +174,32 @@ impl SettingsLayout {
         let s1_rect = RectF::new(card_l, y, card_r, y + s1_h);
         let s1_title = RectF::new(inner_l, y + 3.0, inner_r, y + sec_title_h);
         let mut ry = y + sec_title_h;
-        let seg_w = (row_w * 0.52).clamp(160.0, 218.0);
+        let theme_seg_w = (row_w - 76.0).clamp(174.0, 214.0);
+        let img_seg_w = (row_w - 76.0).clamp(186.0, 224.0);
+        let scale_seg_w = (row_w - 96.0).clamp(160.0, 200.0);
         let scale_pct = (cfg.font_scale * 100.0).round() as u16;
         let s1_rows = vec![
             make_segmented_row(
-                "外观主题",
+                "主题模式",
                 None,
                 RectF::new(inner_l, ry, inner_r, ry + seg_row_h),
-                seg_w,
+                theme_seg_w,
                 &[
                     (
                         SettingsAction::SetTheme(ThemeMode::Auto),
                         "跟随系统",
                         cfg.theme == ThemeMode::Auto,
-                        1.0,
+                        1.45,
                     ),
                     (
                         SettingsAction::SetTheme(ThemeMode::Light),
-                        "纯白",
+                        "浅色",
                         cfg.theme == ThemeMode::Light,
                         1.0,
                     ),
                     (
                         SettingsAction::SetTheme(ThemeMode::Dark),
-                        "深炭",
+                        "深色",
                         cfg.theme == ThemeMode::Dark,
                         1.0,
                     ),
@@ -204,26 +208,26 @@ impl SettingsLayout {
             {
                 ry += seg_row_h;
                 make_segmented_row(
-                    "图片缩略图高度",
+                    "图片高度",
                     None,
                     RectF::new(inner_l, ry, inner_r, ry + seg_row_h),
-                    seg_w,
+                    img_seg_w,
                     &[
                         (
-                            SettingsAction::SetThumbHeight(110),
-                            "110",
-                            cfg.card_thumb_height <= 125,
+                            SettingsAction::SetThumbHeight(120),
+                            "原版 120",
+                            cfg.card_thumb_height <= 135,
                             1.0,
                         ),
                         (
-                            SettingsAction::SetThumbHeight(140),
-                            "140",
-                            cfg.card_thumb_height > 125 && cfg.card_thumb_height < 165,
+                            SettingsAction::SetThumbHeight(150),
+                            "适中 150",
+                            cfg.card_thumb_height > 135 && cfg.card_thumb_height < 165,
                             1.0,
                         ),
                         (
                             SettingsAction::SetThumbHeight(180),
-                            "180",
+                            "大图 180",
                             cfg.card_thumb_height >= 165,
                             1.0,
                         ),
@@ -233,10 +237,10 @@ impl SettingsLayout {
             {
                 ry += seg_row_h;
                 make_segmented_row(
-                    "界面字体大小",
+                    "字体大小",
                     None,
                     RectF::new(inner_l, ry, inner_r, ry + seg_row_h),
-                    seg_w,
+                    scale_seg_w,
                     &[
                         (
                             SettingsAction::SetFontScalePct(90),
@@ -274,7 +278,7 @@ impl SettingsLayout {
         let mut ry = y + sec_title_h;
         let mut s2_rows = Vec::with_capacity(7);
 
-        let hk_seg_w = (row_w - 114.0).clamp(210.0, 296.0);
+        let hk_seg_w = (row_w - 108.0).clamp(192.0, 240.0);
         let hk_danger = if hotkey_registered {
             None
         } else {
@@ -288,37 +292,38 @@ impl SettingsLayout {
             &[
                 (
                     SettingsAction::SetHotkey(HOTKEY_PRESETS[0]),
-                    HOTKEY_PRESETS[0],
+                    HOTKEY_SHORT_LABELS[0],
                     cfg.hotkey.eq_ignore_ascii_case(HOTKEY_PRESETS[0]),
-                    0.19,
+                    1.0,
                 ),
                 (
                     SettingsAction::SetHotkey(HOTKEY_PRESETS[1]),
-                    HOTKEY_PRESETS[1],
+                    HOTKEY_SHORT_LABELS[1],
                     cfg.hotkey.eq_ignore_ascii_case(HOTKEY_PRESETS[1]),
-                    0.35,
+                    1.0,
                 ),
                 (
                     SettingsAction::SetHotkey(HOTKEY_PRESETS[2]),
-                    HOTKEY_PRESETS[2],
+                    HOTKEY_SHORT_LABELS[2],
                     cfg.hotkey.eq_ignore_ascii_case(HOTKEY_PRESETS[2]),
-                    0.19,
+                    1.0,
                 ),
                 (
                     SettingsAction::SetHotkey(HOTKEY_PRESETS[3]),
-                    HOTKEY_PRESETS[3],
+                    HOTKEY_SHORT_LABELS[3],
                     cfg.hotkey.eq_ignore_ascii_case(HOTKEY_PRESETS[3]),
-                    0.27,
+                    1.0,
                 ),
             ],
         ));
         ry += seg_row_h;
 
+        let paste_seg_w = (row_w - 96.0).clamp(150.0, 184.0);
         s2_rows.push(make_segmented_row(
-            "粘贴触发方式",
+            "粘贴方式",
             None,
             RectF::new(inner_l, ry, inner_r, ry + seg_row_h),
-            seg_w.min(180.0),
+            paste_seg_w,
             &[
                 (
                     SettingsAction::SetPasteTrigger(PasteTrigger::DoubleClick),
@@ -402,10 +407,10 @@ impl SettingsLayout {
 
         let path_row = RectF::new(inner_l, ry, inner_r, ry + path_row_h);
         let open_btn = RectF::from_xywh(
-            path_row.right - 92.0,
-            path_row.center_y() - 13.0,
-            92.0,
-            26.0,
+            path_row.right - 84.0,
+            path_row.center_y() - 12.0,
+            84.0,
+            24.0,
         );
         s3_rows.push(SettingRow {
             label: "数据目录",
@@ -414,7 +419,7 @@ impl SettingsLayout {
             kind: SettingRowKind::PathAction {
                 action: SettingsAction::OpenDataDir,
                 button_rect: open_btn,
-                button_label: "打开数据目录",
+                button_label: "打开目录",
             },
         });
         ry += path_row_h;
@@ -541,11 +546,12 @@ fn make_segmented_row(
     seg_total_w: f32,
     options: &[(SettingsAction, &'static str, bool, f32)],
 ) -> SettingRow {
+    let clamped_w = seg_total_w.min((row_rect.width() - 60.0).max(120.0));
     let track_h = 24.0_f32;
     let track_rect = RectF::from_xywh(
-        row_rect.right - seg_total_w,
+        row_rect.right - clamped_w,
         row_rect.center_y() - track_h * 0.5,
-        seg_total_w,
+        clamped_w,
         track_h,
     );
     let inner = track_rect.inset(2.0, 2.0);
@@ -613,13 +619,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn settings_fits_without_scrollbar_on_1080p_150_dpi() {
+    fn settings_fits_without_scrollbar_on_ecopaste_default_372x636() {
         let cfg = AppConfig::default();
-        let layout = SettingsLayout::compute(480.0, 656.0, &cfg, 0.0, true);
+        let layout = SettingsLayout::compute(372.0, 636.0, &cfg, 0.0, true);
         assert!(
-            layout.content_height <= 508.0,
-            "content_height={} > 508",
-            layout.content_height
+            layout.content_height <= layout.body_viewport.height(),
+            "content_height={} > viewport={}",
+            layout.content_height,
+            layout.body_viewport.height()
         );
         assert!(layout.scrollbar_thumb.is_none());
         assert_eq!(
@@ -630,17 +637,53 @@ mod tests {
             layout.hit_test(layout.done_btn_rect.center_x(), layout.done_btn_rect.center_y()),
             HitZone::SettingsControl(SettingsAction::CloseDone)
         );
+
+        // 校验 120/150/180 三档分段与主题文案对齐
+        if let SettingRowKind::Segmented { segments, .. } = &layout.sections[0].rows[0].kind {
+            assert_eq!(segments.len(), 3);
+            assert_eq!(segments[0].label, "跟随系统");
+            assert_eq!(segments[1].label, "浅色");
+            assert_eq!(segments[2].label, "深色");
+        } else {
+            panic!("theme row should be segmented");
+        }
+        if let SettingRowKind::Segmented { segments, .. } = &layout.sections[0].rows[1].kind {
+            assert_eq!(segments.len(), 3);
+            assert_eq!(segments[0].label, "原版 120");
+            assert_eq!(segments[1].label, "适中 150");
+            assert_eq!(segments[2].label, "大图 180");
+            assert!(segments[0].active);
+        } else {
+            panic!("thumb height row should be segmented");
+        }
     }
 
     #[test]
     fn settings_scrollbar_and_hotkey_conflict_badge() {
         let cfg = AppConfig::default();
-        let layout = SettingsLayout::compute(480.0, 460.0, &cfg, 0.0, false);
+        let layout = SettingsLayout::compute(360.0, 460.0, &cfg, 0.0, false);
         let thumb = layout.scrollbar_thumb.expect("short window should show scrollbar");
         assert_eq!(
             layout.hit_test(thumb.center_x(), thumb.center_y()),
             HitZone::SettingsScrollbarThumb
         );
         assert_eq!(layout.sections[1].rows[0].badge_danger, Some("已被占用"));
+
+        // 360 DIP 最小窗宽下所有分段按钮不得越界
+        for sec in &layout.sections {
+            for row in &sec.rows {
+                if let SettingRowKind::Segmented {
+                    track_rect,
+                    segments,
+                } = &row.kind
+                {
+                    assert!(track_rect.left >= row.row_rect.left + 50.0);
+                    assert!(track_rect.right <= row.row_rect.right + 0.1);
+                    for seg in segments {
+                        assert!(seg.rect.width() >= 36.0);
+                    }
+                }
+            }
+        }
     }
 }
