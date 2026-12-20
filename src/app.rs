@@ -1,4 +1,4 @@
-//! Win32 主窗口生命周期、系统托盘、全局热键、剪贴板监听、后台异步缩略图/OCR 管线与焦点安全自动粘贴。
+//! Win32 主浮窗与独立 `680×510` 偏好设置窗生命周期、DWM 立体阴影、焦点守卫自动隐藏、系统托盘、全局热键与后台异步管线。
 
 use std::{
     cell::{Cell, RefCell},
@@ -16,7 +16,7 @@ use windows::{
         Foundation::{BOOL, COLORREF, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::{
             Dwm::{
-                DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE,
+                DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE,
                 DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE,
             },
             Gdi::{
@@ -32,9 +32,10 @@ use windows::{
         System::{
             Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED},
             LibraryLoader::GetModuleHandleW,
+            Threading::{AttachThreadInput, GetCurrentThreadId},
         },
         UI::{
-            Controls::WM_MOUSELEAVE,
+            Controls::{MARGINS, WM_MOUSELEAVE},
             HiDpi::{
                 GetDpiForMonitor, GetDpiForWindow, SetProcessDpiAwarenessContext,
                 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI,
@@ -53,28 +54,30 @@ use windows::{
                 NOTIFYICONDATAW,
             },
             WindowsAndMessaging::{
-                AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-                DestroyWindow, DispatchMessageW, FindWindowW, GetClassNameW, GetClientRect,
-                GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowRect,
-                GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindow, KillTimer, LoadCursorW,
-                LoadIconW, LoadImageW, MoveWindow, PostMessageW, PostQuitMessage, RegisterClassExW,
-                RegisterWindowMessageW, SendMessageW, SetCursor, SetForegroundWindow, SetTimer,
-                SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, TrackPopupMenu,
-                TranslateMessage, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, HICON, HMENU,
-                HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP,
-                HTTOPLEFT, HTTOPRIGHT, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_IBEAM,
-                IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MF_CHECKED, MF_SEPARATOR,
-                MF_STRING, MF_UNCHECKED, MINMAXINFO, MSG, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-                SWP_NOMOVE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, SW_SHOWNORMAL,
-                TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WA_INACTIVE, WINDOW_EX_STYLE,
-                WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLIPBOARDUPDATE,
-                WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-                WM_EXITSIZEMOVE, WM_GETFONT, WM_GETMINMAXINFO, WM_HOTKEY, WM_IME_ENDCOMPOSITION,
-                WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
-                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE,
-                WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS,
-                WM_SETFONT, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN,
-                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME, WS_VISIBLE,
+                AllowSetForegroundWindow, AppendMenuW, BringWindowToTop, CreatePopupMenu,
+                CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow, DispatchMessageW,
+                FindWindowW, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow,
+                GetMessageW, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW,
+                GetWindowTextW, GetWindowThreadProcessId, IsChild, IsIconic, IsWindow, KillTimer,
+                LoadCursorW, LoadIconW, LoadImageW, MoveWindow, PostMessageW, PostQuitMessage,
+                RegisterClassExW, RegisterWindowMessageW, SendMessageW, SetCursor,
+                SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
+                ShowWindow, TrackPopupMenu, TranslateMessage, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW,
+                GWLP_USERDATA, HICON, HMENU, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION,
+                HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_TOPMOST, IDC_ARROW,
+                IDC_HAND, IDC_IBEAM, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED,
+                MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MINMAXINFO, MSG,
+                SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SWP_SHOWWINDOW,
+                SW_HIDE, SW_SHOW, SW_SHOWNORMAL, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+                WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED,
+                WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY,
+                WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETFONT, WM_GETMINMAXINFO,
+                WM_HOTKEY, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
+                WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+                WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP,
+                WM_SETCURSOR, WM_SETFOCUS, WM_SETFONT, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_CHILD,
+                WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
+                WS_VISIBLE,
             },
         },
     },
@@ -94,13 +97,16 @@ use crate::{
     ui::{
         layout::{compute_modal_layout, RectF, LIST_RIGHT_RESIZE_BORDER_DIP, RESIZE_BORDER_DIP},
         lightbox::LightboxState,
-        renderer::D2dRenderer,
+        renderer::{D2dRenderer, PrefRenderer},
+        settings_ui::{PrefAction, PrefPage, PrefState, PREF_WIN_H, PREF_WIN_W},
         CursorKind, NoteEditorState, UiCommand, UiState,
     },
 };
 
 const MAIN_CLASS_NAME: PCWSTR = w!("EcoRustMainWindowClass");
 const MAIN_WINDOW_TITLE: PCWSTR = w!("EcoRust 极速原生剪贴板");
+const PREF_CLASS_NAME: PCWSTR = w!("EcoRustPrefWindowClass");
+const PREF_WINDOW_TITLE: PCWSTR = w!("EcoRust 偏好设置");
 
 const HOTKEY_ID: i32 = 1;
 const TRAY_ICON_ID: u32 = 1;
@@ -123,6 +129,7 @@ const TIMER_IDLE_RECLAIM: usize = 1;
 const TIMER_TOAST: usize = 2;
 const TIMER_SCREENSHOT: usize = 3;
 const TIMER_SEARCH_DEBOUNCE: usize = 4;
+const TIMER_FOCUS_GUARD: usize = 5;
 
 const TRAY_CMD_OPEN: u32 = 1001;
 const TRAY_CMD_SETTINGS: u32 = 1002;
@@ -152,6 +159,7 @@ pub struct RunOptions {
     pub show_on_start: bool,
     pub screenshot_out: Option<PathBuf>,
     pub initial_tab: Option<String>,
+    pub open_settings_on_start: bool,
 }
 
 struct ComGuard {
@@ -203,7 +211,6 @@ impl GdiResources {
         }
     }
 
-    /// 先创建新字体并替换，再返回旧字体句柄，供调用方先完成 `WM_SETFONT` 后再安全释放，杜绝 GDI UAF。
     fn replace_font(&mut self, dpi: u32, font_scale: f32) -> HFONT {
         let new_font = unsafe { create_ui_font(dpi, font_scale) };
         std::mem::replace(&mut self.edit_font, new_font)
@@ -321,12 +328,26 @@ struct AppState {
     ocr_rx: Receiver<OcrResult>,
 }
 
-/// 不可变外层窗口壳：`GWLP_USERDATA` 与子控件子类化仅持 `*const AppWindow`，
-/// 任何会同步重入 `main_wnd_proc` 的 Win32 API 均在释放 `RefCell<AppState>` 借用后调用，彻底消除 Rust aliasing UB。
+/// 独立 `680×510` 偏好设置窗口运行时（打开时创建，关闭即销毁，零常驻 GPU/RAM）。
+struct PrefWindowRuntime {
+    hwnd: HWND,
+    dpi: u32,
+    pixel_w: u32,
+    pixel_h: u32,
+    tracking_mouse: bool,
+    cursor_kind: CursorKind,
+    ui: PrefState,
+    renderer: PrefRenderer,
+}
+
+/// 不可变外层窗口壳：`GWLP_USERDATA` 仅持 `*const AppWindow`，彻底消除重入 aliasing UB。
 struct AppWindow {
+    hinst: HINSTANCE,
     hwnd: HWND,
     search_edit: HWND,
     note_edit: HWND,
+    pref_hwnd: Cell<HWND>,
+    pref_runtime: RefCell<Option<PrefWindowRuntime>>,
     taskbar_created_msg: u32,
     screenshot_mode: bool,
     in_tray_menu: Cell<bool>,
@@ -345,13 +366,18 @@ pub fn run(paths: AppPaths, mut cfg: AppConfig, opts: RunOptions) -> Result<(), 
     cfg.clamp();
     let screenshot_mode = opts.screenshot_out.is_some();
 
-    // 单实例锁：二次启动直接唤醒已运行实例并退出
+    // 单实例锁：二次启动授权前台权限后直接唤醒已运行实例
     let _instance_guard = if !screenshot_mode {
         match autostart::acquire_single_instance()? {
             Some(guard) => Some(guard),
             None => {
                 unsafe {
                     if let Ok(existing) = FindWindowW(MAIN_CLASS_NAME, PCWSTR::null()) {
+                        let mut pid = 0u32;
+                        GetWindowThreadProcessId(existing, Some(&mut pid));
+                        if pid != 0 {
+                            let _ = AllowSetForegroundWindow(pid);
+                        }
                         let _ = PostMessageW(existing, WM_USER_SHOW, WPARAM(0), LPARAM(0));
                     }
                 }
@@ -367,17 +393,14 @@ pub fn run(paths: AppPaths, mut cfg: AppConfig, opts: RunOptions) -> Result<(), 
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
 
-    // COM 必须在所有 D2D/DWrite 对象之前声明，以保证析构时最后释放
+    // COM 必须在所有 D2D/DWrite 对象之前声明，保证析构时最后释放
     let _com_guard = ComGuard::init_sta();
 
-    // HistoryDb::open 内部已自动完成 schema 与 FTS5 同步，无需重复同步
     let db = HistoryDb::open(&paths.db_path)?;
-
-    // 同步当前真实开机自启状态到配置
     cfg.auto_start = autostart::is_autostart_enabled();
 
     let system_dark = autostart::system_prefers_dark();
-    let palette = ThemePalette::resolve(cfg.theme, system_dark);
+    let palette = ThemePalette::resolve(cfg.theme, cfg.ui_style, system_dark);
     let renderer = D2dRenderer::new(cfg.font_scale)?;
 
     let hmod = unsafe { GetModuleHandleW(PCWSTR::null()) }
@@ -387,6 +410,7 @@ pub fn run(paths: AppPaths, mut cfg: AppConfig, opts: RunOptions) -> Result<(), 
     let icon_handle = load_app_icon(hinst);
     let arrow_cursor = unsafe { LoadCursorW(HINSTANCE::default(), IDC_ARROW) }.unwrap_or_default();
 
+    // 注册主浮窗类
     let wc = WNDCLASSEXW {
         cbSize: size_of::<WNDCLASSEXW>() as u32,
         style: CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW,
@@ -400,9 +424,27 @@ pub fn run(paths: AppPaths, mut cfg: AppConfig, opts: RunOptions) -> Result<(), 
         ..Default::default()
     };
     unsafe {
-        let atom = RegisterClassExW(&wc);
-        if atom == 0 {
-            return Err("RegisterClassExW 注册窗口类失败".to_string());
+        if RegisterClassExW(&wc) == 0 {
+            return Err("RegisterClassExW 注册主窗口类失败".to_string());
+        }
+    }
+
+    // 注册独立 680×510 偏好设置窗口类
+    let pref_wc = WNDCLASSEXW {
+        cbSize: size_of::<WNDCLASSEXW>() as u32,
+        style: CS_HREDRAW | CS_VREDRAW,
+        lpfnWndProc: Some(pref_wnd_proc),
+        hInstance: hinst,
+        hIcon: icon_handle,
+        hIconSm: icon_handle,
+        hCursor: arrow_cursor,
+        hbrBackground: HBRUSH::default(),
+        lpszClassName: PREF_CLASS_NAME,
+        ..Default::default()
+    };
+    unsafe {
+        if RegisterClassExW(&pref_wc) == 0 {
+            return Err("RegisterClassExW 注册偏好设置窗口类失败".to_string());
         }
     }
 
@@ -458,24 +500,41 @@ pub fn run(paths: AppPaths, mut cfg: AppConfig, opts: RunOptions) -> Result<(), 
     let dip_w = px_to_dip(px_w as i32, dpi);
     let dip_h = px_to_dip(px_h as i32, dpi);
 
+    let open_settings_on_start = opts.open_settings_on_start
+        || opts
+            .initial_tab
+            .as_deref()
+            .is_some_and(|t| t.trim().eq_ignore_ascii_case("settings"));
+    let initial_pref_page = opts
+        .initial_tab
+        .as_deref()
+        .and_then(PrefPage::from_cli_str)
+        .unwrap_or(PrefPage::Clipboard);
+
     let mut ui_state = UiState::new(dip_w, dip_h);
     ui_state.font_scale = cfg.font_scale;
-    if let Some(tab_str) = opts.initial_tab.as_deref() {
-        match tab_str.trim().to_ascii_lowercase().as_str() {
-            "text" => ui_state.tab = CategoryTab::Text,
-            "image" => ui_state.tab = CategoryTab::Image,
-            "files" | "file" => ui_state.tab = CategoryTab::Files,
-            "favorite" | "fav" => ui_state.tab = CategoryTab::Favorite,
-            "settings" => ui_state.settings_open = true,
-            _ => ui_state.tab = CategoryTab::All,
+    ui_state.ui_style = cfg.ui_style;
+    ui_state.dpi_scale = (dpi.max(96) as f32) / 96.0;
+    if !open_settings_on_start {
+        if let Some(tab_str) = opts.initial_tab.as_deref() {
+            match tab_str.trim().to_ascii_lowercase().as_str() {
+                "text" => ui_state.tab = CategoryTab::Text,
+                "image" => ui_state.tab = CategoryTab::Image,
+                "files" | "file" => ui_state.tab = CategoryTab::Files,
+                "favorite" | "fav" => ui_state.tab = CategoryTab::Favorite,
+                _ => ui_state.tab = CategoryTab::All,
+            }
         }
     }
 
     let placeholder_colorref = palette.text_muted_colorref;
     let app_win = Box::new(AppWindow {
+        hinst,
         hwnd,
         search_edit,
         note_edit,
+        pref_hwnd: Cell::new(HWND::default()),
+        pref_runtime: RefCell::new(None),
         taskbar_created_msg,
         screenshot_mode,
         in_tray_menu: Cell::new(false),
@@ -543,27 +602,35 @@ pub fn run(paths: AppPaths, mut cfg: AppConfig, opts: RunOptions) -> Result<(), 
         let _ = clipboard::register_listener(hwnd);
     }
 
-    if opts.show_on_start || screenshot_mode {
+    if screenshot_mode && open_settings_on_start {
+        // `--screenshot <out.png> --settings` 模式：直接打开并截取独立 680×510 偏好设置窗
+        app_win.open_settings_window(Some(initial_pref_page));
+        unsafe {
+            SetTimer(hwnd, TIMER_SCREENSHOT, 120, None);
+        }
+    } else if opts.show_on_start || screenshot_mode {
         app_win.sync_child_edits();
         app_win.show_window(screenshot_mode);
+        if open_settings_on_start {
+            app_win.open_settings_window(Some(initial_pref_page));
+        }
         if screenshot_mode {
             let no_pending_thumbs = app_win
                 .state
                 .try_borrow()
                 .map(|a| a.in_flight_thumbs.is_empty())
                 .unwrap_or(true);
-            // 无待解码图片时短延时等待首帧绘制完成即截图；有图片时由 drain_thumb_results 确定性触发，2500ms 仅作超时兜底
             let timeout_ms = if no_pending_thumbs { 80 } else { 2500 };
             unsafe {
                 SetTimer(hwnd, TIMER_SCREENSHOT, timeout_ms, None);
             }
         }
+    } else if open_settings_on_start {
+        app_win.open_settings_window(Some(initial_pref_page));
     } else {
-        // 静默驻留启动：跳过初始列表查询与缩略图解码，保持 dirty_data = true，立即收缩工作集
         clipboard::trim_working_set();
     }
 
-    // 标准 Win32 消息循环（安全处理 0 与 -1，彻底杜绝 GetMessageW 返回 -1 死循环）
     let mut msg = MSG::default();
     unsafe {
         loop {
@@ -719,8 +786,8 @@ impl AppState {
             return;
         }
         let targets = self.state.visible_image_targets(&self.cfg);
-        let body_w_dip = (self.state.viewport_w - 36.0).max(200.0);
-        let body_h_dip = ((self.cfg.card_thumb_height.clamp(120, 240) as f32) - 34.0).max(86.0);
+        let body_w_dip = (self.state.viewport_w - 44.0).max(200.0);
+        let body_h_dip = (self.cfg.card_thumb_height as f32).clamp(96.0, 220.0);
         let max_w = (dip_to_px(body_w_dip, self.dpi) as u32).clamp(240, 1280);
         let max_h = (dip_to_px(body_h_dip, self.dpi) as u32).clamp(96, 720);
         let generation = self.thumb_generation;
@@ -764,7 +831,6 @@ impl AppState {
                 &self.cfg,
                 &self.palette,
                 &mut self.pixel_cache,
-                &self.paths.data_dir,
                 now_ms,
             )
             .unwrap_or(false)
@@ -775,6 +841,15 @@ impl AppWindow {
     fn invalidate(&self) {
         unsafe {
             let _ = InvalidateRect(self.hwnd, None, false);
+        }
+    }
+
+    fn invalidate_pref(&self) {
+        let ph = self.pref_hwnd.get();
+        if !ph.0.is_null() {
+            unsafe {
+                let _ = InvalidateRect(ph, None, false);
+            }
         }
     }
 
@@ -846,10 +921,18 @@ impl AppWindow {
         ok
     }
 
-    /// 幂等清理窗口级系统资源（托盘、热键、剪贴板监听、子控件子类化与 `GWLP_USERDATA`）。
+    /// 幂等清理窗口级系统资源（含独立偏好设置窗口与焦点守卫定时器）。
     fn cleanup_on_destroy(&self) {
         if self.cleaned_up.replace(true) {
             return;
+        }
+        self.close_settings_window();
+        unsafe {
+            let _ = KillTimer(self.hwnd, TIMER_FOCUS_GUARD);
+            let _ = KillTimer(self.hwnd, TIMER_IDLE_RECLAIM);
+            let _ = KillTimer(self.hwnd, TIMER_TOAST);
+            let _ = KillTimer(self.hwnd, TIMER_SCREENSHOT);
+            let _ = KillTimer(self.hwnd, TIMER_SEARCH_DEBOUNCE);
         }
         if !self.screenshot_mode {
             self.remove_tray_icon();
@@ -884,6 +967,10 @@ impl AppWindow {
             pal.is_dark
         };
         apply_dwm_attributes(self.hwnd, is_dark);
+        let ph = self.pref_hwnd.get();
+        if !ph.0.is_null() {
+            apply_dwm_attributes(ph, is_dark);
+        }
         unsafe {
             let _ = InvalidateRect(self.search_edit, None, true);
             let _ = InvalidateRect(self.note_edit, None, true);
@@ -980,6 +1067,624 @@ impl AppWindow {
         self.invalidate();
     }
 
+    // ==================== 独立 680×510 偏好设置窗口管理 ====================
+
+    fn open_settings_window(&self, initial_page: Option<PrefPage>) {
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+        // 确保历史统计为最新真实数据（即使直接从托盘打开设置）
+        if let Ok(mut app) = self.state.try_borrow_mut() {
+            if app.dirty_data || app.state.counts.all == 0 {
+                if let Ok(counts) = app.db.group_counts() {
+                    app.state.counts = counts;
+                }
+            }
+        }
+
+        let existing = self.pref_hwnd.get();
+        if !existing.0.is_null() && unsafe { IsWindow(existing).as_bool() } {
+            if let Some(pg) = initial_page {
+                if let Ok(mut guard) = self.pref_runtime.try_borrow_mut() {
+                    if let Some(rt) = guard.as_mut() {
+                        rt.ui.page = pg;
+                        rt.ui.scroll_y = 0.0;
+                    }
+                }
+            }
+            unsafe {
+                let _ = ShowWindow(existing, SW_SHOW);
+            }
+            force_foreground_window(existing);
+            self.invalidate_pref();
+            return;
+        }
+
+        let (is_dark, font_scale, fallback_dpi) = {
+            let Ok(app) = self.state.try_borrow() else {
+                return;
+            };
+            (app.palette.is_dark, app.cfg.font_scale, app.dpi)
+        };
+
+        let anchor = if self.screenshot_mode {
+            POINT { x: 0, y: 0 }
+        } else {
+            let mut cur = POINT::default();
+            unsafe {
+                let _ = GetCursorPos(&mut cur);
+            }
+            cur
+        };
+        let (work, mon_dpi) = monitor_work_area_and_dpi(anchor, fallback_dpi);
+        let init_w = dip_to_px(PREF_WIN_W, mon_dpi);
+        let init_h = dip_to_px(PREF_WIN_H, mon_dpi);
+        let work_w = (work.right - work.left).max(init_w);
+        let work_h = (work.bottom - work.top).max(init_h);
+        let x = work.left + (work_w - init_w) / 2;
+        let y = work.top + (work_h - init_h) / 2;
+
+        let Ok(pref_hwnd) = (unsafe {
+            CreateWindowExW(
+                WS_EX_TOPMOST,
+                PREF_CLASS_NAME,
+                PREF_WINDOW_TITLE,
+                WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN,
+                x,
+                y,
+                init_w,
+                init_h,
+                HWND::default(),
+                HMENU::default(),
+                self.hinst,
+                None,
+            )
+        }) else {
+            return;
+        };
+
+        let actual_dpi = unsafe { GetDpiForWindow(pref_hwnd) }.max(96);
+        let exact_w = dip_to_px(PREF_WIN_W, actual_dpi);
+        let exact_h = dip_to_px(PREF_WIN_H, actual_dpi);
+        let exact_x = work.left + (work_w - exact_w) / 2;
+        let exact_y = work.top + (work_h - exact_h) / 2;
+        unsafe {
+            let _ = SetWindowPos(
+                pref_hwnd,
+                HWND_TOPMOST,
+                exact_x,
+                exact_y,
+                exact_w,
+                exact_h,
+                SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+
+        // Win11 真·立体桌面阴影 + 圆角 + 深浅主题同步
+        apply_dwm_attributes(pref_hwnd, is_dark);
+
+        let Ok(renderer) = PrefRenderer::new(font_scale) else {
+            unsafe {
+                let _ = DestroyWindow(pref_hwnd);
+            }
+            return;
+        };
+
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetClientRect(pref_hwnd, &mut rc);
+        }
+        let pw = (rc.right - rc.left).max(1) as u32;
+        let ph = (rc.bottom - rc.top).max(1) as u32;
+        let dip_w = px_to_dip(pw as i32, actual_dpi);
+        let dip_h = px_to_dip(ph as i32, actual_dpi);
+
+        let runtime = PrefWindowRuntime {
+            hwnd: pref_hwnd,
+            dpi: actual_dpi,
+            pixel_w: pw,
+            pixel_h: ph,
+            tracking_mouse: false,
+            cursor_kind: CursorKind::Arrow,
+            ui: PrefState::new(dip_w, dip_h, initial_page.unwrap_or(PrefPage::Clipboard)),
+            renderer,
+        };
+
+        *self.pref_runtime.borrow_mut() = Some(runtime);
+        self.pref_hwnd.set(pref_hwnd);
+
+        let win_ptr: *const AppWindow = self;
+        unsafe {
+            SetWindowLongPtrW(pref_hwnd, GWLP_USERDATA, win_ptr as isize);
+            let _ = ShowWindow(pref_hwnd, SW_SHOW);
+        }
+        force_foreground_window(pref_hwnd);
+        unsafe {
+            let _ = SetFocus(pref_hwnd);
+            let _ = InvalidateRect(pref_hwnd, None, false);
+        }
+    }
+
+    fn close_settings_window(&self) {
+        let ph = self.pref_hwnd.get();
+        if !ph.0.is_null() {
+            unsafe {
+                let _ = DestroyWindow(ph);
+            }
+        }
+    }
+
+    fn paint_pref_window(&self) {
+        let Ok(mut pref_guard) = self.pref_runtime.try_borrow_mut() else {
+            return;
+        };
+        let Some(rt) = pref_guard.as_mut() else {
+            return;
+        };
+        let Ok(app) = self.state.try_borrow() else {
+            return;
+        };
+        let _ = rt.renderer.render(
+            rt.hwnd,
+            rt.pixel_w,
+            rt.pixel_h,
+            rt.dpi,
+            &rt.ui,
+            &app.cfg,
+            &app.palette,
+            app.state.counts,
+            app.state.hotkey_registered,
+            &app.paths.data_dir,
+        );
+    }
+
+    fn apply_pref_action(&self, action: PrefAction) {
+        match action {
+            PrefAction::ClosePref => {
+                self.close_settings_window();
+                return;
+            }
+            PrefAction::SwitchPage(_) => {
+                self.invalidate_pref();
+                return;
+            }
+            PrefAction::OpenDataDir => {
+                let dir_str = {
+                    let Ok(mut app) = self.state.try_borrow_mut() else {
+                        return;
+                    };
+                    app.suppress_deactivate_until =
+                        Some(Instant::now() + Duration::from_millis(800));
+                    app.paths.data_dir.to_string_lossy().into_owned()
+                };
+                let wide = to_wide(&dir_str);
+                unsafe {
+                    ShellExecuteW(
+                        self.hwnd,
+                        w!("open"),
+                        PCWSTR(wide.as_ptr()),
+                        PCWSTR::null(),
+                        PCWSTR::null(),
+                        SW_SHOWNORMAL,
+                    );
+                }
+                return;
+            }
+            _ => {}
+        }
+
+        let mut theme_or_style_changed = false;
+        let mut font_scale_changed = false;
+        let mut thumb_height_changed = false;
+        let mut hotkey_changed = false;
+        let mut autostart_changed: Option<bool> = None;
+
+        if let Ok(mut guard) = self.state.try_borrow_mut() {
+            let app = &mut *guard;
+            match action {
+                PrefAction::SetPasteTrigger(t) => app.cfg.paste_trigger = t,
+                PrefAction::SetMaxPreviewLines(lines) => {
+                    app.cfg.max_preview_lines = lines.clamp(2, 5);
+                }
+                PrefAction::SetThumbHeight(h) => {
+                    if app.cfg.card_thumb_height != h {
+                        app.cfg.card_thumb_height = h;
+                        thumb_height_changed = true;
+                    }
+                }
+                PrefAction::ToggleBackTopOnShow => {
+                    app.cfg.back_top_on_show = !app.cfg.back_top_on_show;
+                }
+                PrefAction::ToggleAutoFocusSearch => {
+                    app.cfg.auto_focus_search = !app.cfg.auto_focus_search;
+                }
+                PrefAction::ToggleDeleteConfirm => {
+                    app.cfg.delete_confirm = !app.cfg.delete_confirm;
+                }
+                PrefAction::ToggleAutoSort => {
+                    app.cfg.auto_sort = !app.cfg.auto_sort;
+                }
+                PrefAction::ToggleOcrEnabled => {
+                    app.cfg.ocr_enabled = !app.cfg.ocr_enabled;
+                }
+                PrefAction::ToggleClearSearchOnShow => {
+                    app.cfg.clear_search_on_show = !app.cfg.clear_search_on_show;
+                }
+                PrefAction::SetUiStyle(style) => {
+                    if app.cfg.ui_style != style {
+                        app.cfg.ui_style = style;
+                        app.state.ui_style = style;
+                        theme_or_style_changed = true;
+                    }
+                }
+                PrefAction::SetTheme(mode) => {
+                    if app.cfg.theme != mode {
+                        app.cfg.theme = mode;
+                        theme_or_style_changed = true;
+                    }
+                }
+                PrefAction::SetFontScalePct(pct) => {
+                    let next = ((pct as f32) / 100.0).clamp(0.85, 1.35);
+                    if (app.cfg.font_scale - next).abs() > 0.005 {
+                        app.cfg.font_scale = next;
+                        app.state.font_scale = next;
+                        font_scale_changed = true;
+                    }
+                }
+                PrefAction::ToggleAutoStart => {
+                    app.cfg.auto_start = !app.cfg.auto_start;
+                    autostart_changed = Some(app.cfg.auto_start);
+                }
+                PrefAction::SetHotkey(hk) => {
+                    if !app.cfg.hotkey.eq_ignore_ascii_case(hk) || !app.state.hotkey_registered {
+                        app.cfg.hotkey = hk.to_string();
+                        hotkey_changed = true;
+                    }
+                }
+                PrefAction::ClosePref | PrefAction::SwitchPage(_) | PrefAction::OpenDataDir => {}
+            }
+            app.cfg.clamp();
+            if theme_or_style_changed {
+                app.palette = ThemePalette::resolve(
+                    app.cfg.theme,
+                    app.cfg.ui_style,
+                    autostart::system_prefers_dark(),
+                );
+            }
+            let _ = app.cfg.save(&app.paths.config_path);
+        }
+
+        if let Some(enabled) = autostart_changed {
+            if autostart::set_autostart(enabled).is_err() {
+                if let Ok(mut app) = self.state.try_borrow_mut() {
+                    app.cfg.auto_start = autostart::is_autostart_enabled();
+                    let _ = app.cfg.save(&app.paths.config_path);
+                }
+            }
+        }
+
+        if theme_or_style_changed {
+            self.apply_theme_resources();
+            self.sync_child_edits();
+        }
+
+        if font_scale_changed {
+            self.rebuild_and_apply_edit_font();
+            self.sync_child_edits();
+        }
+
+        if hotkey_changed {
+            let _ = self.register_global_hotkey();
+        }
+
+        if thumb_height_changed {
+            if let Ok(mut guard) = self.state.try_borrow_mut() {
+                let app = &mut *guard;
+                app.renderer.clear_gpu_bitmaps();
+                app.pixel_cache.clear();
+                app.in_flight_thumbs.clear();
+                app.thumb_generation = app.thumb_generation.wrapping_add(1);
+                if app.visible {
+                    app.request_visible_thumbs();
+                }
+            }
+        }
+
+        self.invalidate_pref();
+        if self.is_visible() {
+            self.invalidate();
+        }
+    }
+
+    fn handle_pref_message(
+        &self,
+        pref_hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> Option<LRESULT> {
+        match msg {
+            WM_GETMINMAXINFO => {
+                let dpi = self
+                    .pref_runtime
+                    .try_borrow()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|r| r.dpi))
+                    .unwrap_or(96);
+                let pw = dip_to_px(PREF_WIN_W, dpi);
+                let ph = dip_to_px(PREF_WIN_H, dpi);
+                unsafe {
+                    let mmi = &mut *(lparam.0 as *mut MINMAXINFO);
+                    mmi.ptMinTrackSize.x = pw;
+                    mmi.ptMinTrackSize.y = ph;
+                    mmi.ptMaxTrackSize.x = pw;
+                    mmi.ptMaxTrackSize.y = ph;
+                }
+                Some(LRESULT(0))
+            }
+            WM_NCHITTEST => {
+                let mut pt = POINT {
+                    x: get_x_lparam(lparam),
+                    y: get_y_lparam(lparam),
+                };
+                unsafe {
+                    let _ = ScreenToClient(pref_hwnd, &mut pt);
+                }
+                let drag = {
+                    let Ok(pref_guard) = self.pref_runtime.try_borrow() else {
+                        return Some(LRESULT(HTCLIENT as isize));
+                    };
+                    let Some(rt) = pref_guard.as_ref() else {
+                        return Some(LRESULT(HTCLIENT as isize));
+                    };
+                    let Ok(app) = self.state.try_borrow() else {
+                        return Some(LRESULT(HTCLIENT as isize));
+                    };
+                    let x = px_to_dip(pt.x, rt.dpi);
+                    let y = px_to_dip(pt.y, rt.dpi);
+                    rt.ui
+                        .layout(&app.cfg, app.state.hotkey_registered)
+                        .is_in_drag_area(x, y)
+                };
+                Some(LRESULT(if drag {
+                    HTCAPTION as isize
+                } else {
+                    HTCLIENT as isize
+                }))
+            }
+            WM_SIZE => {
+                let pw = ((lparam.0 & 0xFFFF) as u32).max(1);
+                let ph = (((lparam.0 >> 16) & 0xFFFF) as u32).max(1);
+                if let Ok(mut guard) = self.pref_runtime.try_borrow_mut() {
+                    if let Some(rt) = guard.as_mut() {
+                        rt.pixel_w = pw;
+                        rt.pixel_h = ph;
+                        rt.ui.viewport_w = px_to_dip(pw as i32, rt.dpi);
+                        rt.ui.viewport_h = px_to_dip(ph as i32, rt.dpi);
+                        rt.renderer.resize(pw, ph, rt.dpi);
+                    }
+                }
+                self.invalidate_pref();
+                Some(LRESULT(0))
+            }
+            WM_DPICHANGED => {
+                let new_dpi = ((wparam.0 & 0xFFFF) as u32).max(96);
+                let suggested = unsafe { *(lparam.0 as *const RECT) };
+                if let Ok(mut guard) = self.pref_runtime.try_borrow_mut() {
+                    if let Some(rt) = guard.as_mut() {
+                        rt.dpi = new_dpi;
+                    }
+                }
+                unsafe {
+                    let _ = SetWindowPos(
+                        pref_hwnd,
+                        HWND_TOPMOST,
+                        suggested.left,
+                        suggested.top,
+                        suggested.right - suggested.left,
+                        suggested.bottom - suggested.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+                self.invalidate_pref();
+                Some(LRESULT(0))
+            }
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                unsafe {
+                    let _hdc = BeginPaint(pref_hwnd, &mut ps);
+                }
+                self.paint_pref_window();
+                unsafe {
+                    let _ = EndPaint(pref_hwnd, &ps);
+                    let _ = ValidateRect(pref_hwnd, None);
+                }
+                Some(LRESULT(0))
+            }
+            WM_SETCURSOR => {
+                let hit_code = (lparam.0 & 0xFFFF) as u32;
+                if hit_code == HTCLIENT {
+                    let kind = self
+                        .pref_runtime
+                        .try_borrow()
+                        .ok()
+                        .and_then(|g| g.as_ref().map(|r| r.cursor_kind))
+                        .unwrap_or(CursorKind::Arrow);
+                    apply_cursor(kind);
+                    return Some(LRESULT(1));
+                }
+                None
+            }
+            WM_MOUSEMOVE => {
+                let (redraw, new_cursor) = {
+                    let Ok(mut guard) = self.pref_runtime.try_borrow_mut() else {
+                        return Some(LRESULT(0));
+                    };
+                    let Some(rt) = guard.as_mut() else {
+                        return Some(LRESULT(0));
+                    };
+                    if !rt.tracking_mouse {
+                        let mut tme = TRACKMOUSEEVENT {
+                            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE,
+                            hwndTrack: pref_hwnd,
+                            dwHoverTime: 0,
+                        };
+                        unsafe {
+                            let _ = TrackMouseEvent(&mut tme);
+                        }
+                        rt.tracking_mouse = true;
+                    }
+                    let Ok(app) = self.state.try_borrow() else {
+                        return Some(LRESULT(0));
+                    };
+                    let x = px_to_dip(get_x_lparam(lparam), rt.dpi);
+                    let y = px_to_dip(get_y_lparam(lparam), rt.dpi);
+                    let (changed, cursor) =
+                        rt.ui
+                            .on_mouse_move(x, y, &app.cfg, app.state.hotkey_registered);
+                    let c_changed = if cursor != rt.cursor_kind {
+                        rt.cursor_kind = cursor;
+                        Some(cursor)
+                    } else {
+                        None
+                    };
+                    (changed, c_changed)
+                };
+                if let Some(c) = new_cursor {
+                    apply_cursor(c);
+                }
+                if redraw {
+                    self.invalidate_pref();
+                }
+                Some(LRESULT(0))
+            }
+            WM_MOUSELEAVE => {
+                let changed = if let Ok(mut guard) = self.pref_runtime.try_borrow_mut() {
+                    if let Some(rt) = guard.as_mut() {
+                        rt.tracking_mouse = false;
+                        rt.cursor_kind = CursorKind::Arrow;
+                        rt.ui.on_mouse_leave()
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if changed {
+                    self.invalidate_pref();
+                }
+                Some(LRESULT(0))
+            }
+            WM_LBUTTONDOWN => {
+                unsafe {
+                    SetCapture(pref_hwnd);
+                }
+                let action = {
+                    let Ok(mut guard) = self.pref_runtime.try_borrow_mut() else {
+                        return Some(LRESULT(0));
+                    };
+                    let Some(rt) = guard.as_mut() else {
+                        return Some(LRESULT(0));
+                    };
+                    let Ok(app) = self.state.try_borrow() else {
+                        return Some(LRESULT(0));
+                    };
+                    let x = px_to_dip(get_x_lparam(lparam), rt.dpi);
+                    let y = px_to_dip(get_y_lparam(lparam), rt.dpi);
+                    rt.ui
+                        .on_left_down(x, y, &app.cfg, app.state.hotkey_registered)
+                };
+                if let Some(act) = action {
+                    self.apply_pref_action(act);
+                } else {
+                    self.invalidate_pref();
+                }
+                Some(LRESULT(0))
+            }
+            WM_LBUTTONUP => {
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+                let changed = if let Ok(mut guard) = self.pref_runtime.try_borrow_mut() {
+                    guard.as_mut().is_some_and(|rt| rt.ui.on_left_up())
+                } else {
+                    false
+                };
+                if changed {
+                    self.invalidate_pref();
+                }
+                Some(LRESULT(0))
+            }
+            WM_CAPTURECHANGED => {
+                let changed = if let Ok(mut guard) = self.pref_runtime.try_borrow_mut() {
+                    guard.as_mut().is_some_and(|rt| rt.ui.on_left_up())
+                } else {
+                    false
+                };
+                if changed {
+                    self.invalidate_pref();
+                }
+                Some(LRESULT(0))
+            }
+            WM_MOUSEWHEEL => {
+                let delta = ((wparam.0 >> 16) as u16) as i16 as i32;
+                let changed = {
+                    let Ok(mut guard) = self.pref_runtime.try_borrow_mut() else {
+                        return Some(LRESULT(0));
+                    };
+                    let Some(rt) = guard.as_mut() else {
+                        return Some(LRESULT(0));
+                    };
+                    let Ok(app) = self.state.try_borrow() else {
+                        return Some(LRESULT(0));
+                    };
+                    rt.ui
+                        .on_mouse_wheel(delta, &app.cfg, app.state.hotkey_registered)
+                };
+                if changed {
+                    self.invalidate_pref();
+                }
+                Some(LRESULT(0))
+            }
+            WM_KEYDOWN => {
+                if wparam.0 as u32 == 0x1B {
+                    self.close_settings_window();
+                }
+                Some(LRESULT(0))
+            }
+            WM_CLOSE => {
+                unsafe {
+                    let _ = DestroyWindow(pref_hwnd);
+                }
+                Some(LRESULT(0))
+            }
+            WM_DESTROY => {
+                unsafe {
+                    SetWindowLongPtrW(pref_hwnd, GWLP_USERDATA, 0);
+                }
+                if self.pref_hwnd.get() == pref_hwnd {
+                    self.pref_hwnd.set(HWND::default());
+                }
+                // 立刻销毁 PrefRenderer 与全部显存（关闭即零常驻内存）
+                *self.pref_runtime.borrow_mut() = None;
+                if !self.screenshot_mode {
+                    if self.is_visible() {
+                        force_foreground_window(self.hwnd);
+                    } else {
+                        unsafe {
+                            SetTimer(self.hwnd, TIMER_IDLE_RECLAIM, 1000, None);
+                        }
+                    }
+                }
+                Some(LRESULT(0))
+            }
+            _ => None,
+        }
+    }
+
+    // ==================== 主浮窗显示 / 隐藏 / 焦点守卫 ====================
+
     fn show_window(&self, center_primary: bool) {
         unsafe {
             let _ = KillTimer(self.hwnd, TIMER_IDLE_RECLAIM);
@@ -996,8 +1701,11 @@ impl AppWindow {
             }
             let mut switched = false;
             if app.cfg.theme == ThemeMode::Auto {
-                let next_pal =
-                    ThemePalette::resolve(ThemeMode::Auto, autostart::system_prefers_dark());
+                let next_pal = ThemePalette::resolve(
+                    ThemeMode::Auto,
+                    app.cfg.ui_style,
+                    autostart::system_prefers_dark(),
+                );
                 if next_pal.is_dark != app.palette.is_dark {
                     app.palette = next_pal;
                     switched = true;
@@ -1019,7 +1727,6 @@ impl AppWindow {
             let Ok(mut app) = self.state.try_borrow_mut() else {
                 return;
             };
-            // 在 SetWindowPos 之前即置 visible = true，确保重入的 WM_SIZE/WM_PAINT 状态一致
             app.visible = true;
             if app.dirty_data {
                 let back_top = app.cfg.back_top_on_show;
@@ -1043,8 +1750,9 @@ impl AppWindow {
                 SWP_SHOWWINDOW | SWP_FRAMECHANGED,
             );
             let _ = ShowWindow(self.hwnd, SW_SHOW);
-            let _ = SetForegroundWindow(self.hwnd);
         }
+        // 确保无论热键、托盘还是 --show 唤醒，主浮窗 100% 获得真实前台激活态
+        force_foreground_window(self.hwnd);
 
         self.sync_child_edits();
         unsafe {
@@ -1052,6 +1760,9 @@ impl AppWindow {
                 let _ = SetFocus(self.search_edit);
             } else {
                 let _ = SetFocus(self.hwnd);
+            }
+            if !self.screenshot_mode {
+                SetTimer(self.hwnd, TIMER_FOCUS_GUARD, 120, None);
             }
         }
         self.invalidate();
@@ -1075,6 +1786,7 @@ impl AppWindow {
         }
         self.search_edit_tracking.set(false);
         unsafe {
+            let _ = KillTimer(self.hwnd, TIMER_FOCUS_GUARD);
             let _ = ReleaseCapture();
         }
         self.sync_child_edits();
@@ -1107,7 +1819,6 @@ impl AppWindow {
                         pixels,
                     } => {
                         if generation != app.thumb_generation {
-                            // 丢弃旧代际缩略图，避免空闲回收或 DPI 切换后回填垃圾缓存
                             continue;
                         }
                         app.in_flight_thumbs.remove(&id);
@@ -1136,6 +1847,7 @@ impl AppWindow {
             let ready = self.screenshot_mode
                 && app.visible
                 && app.screenshot_out.is_some()
+                && self.pref_hwnd.get().0.is_null()
                 && app.in_flight_thumbs.is_empty();
             (any, ready)
         };
@@ -1201,7 +1913,6 @@ impl AppWindow {
             self.invalidate();
         }
         if need_idle_reclaim {
-            // 隐藏态完成 OCR 后重启 3 秒空闲回收，释放 WinRT OCR 工作集
             unsafe {
                 SetTimer(self.hwnd, TIMER_IDLE_RECLAIM, 3000, None);
             }
@@ -1291,6 +2002,7 @@ impl AppWindow {
                     };
                     if let Some(new_fav) = fav_res {
                         self.show_toast(if new_fav { "已加入收藏" } else { "已取消收藏" });
+                        self.invalidate_pref();
                         need_redraw = true;
                     }
                 }
@@ -1317,6 +2029,7 @@ impl AppWindow {
                     };
                     if deleted {
                         self.show_toast("已删除记录");
+                        self.invalidate_pref();
                         need_sync_edits = true;
                         need_redraw = true;
                     }
@@ -1338,7 +2051,10 @@ impl AppWindow {
                                         max_h: 4096,
                                     });
                                 } else {
-                                    lb.set_image_error(&id, "图片路径无效或文件已移除".to_string());
+                                    lb.set_image_error(
+                                        &id,
+                                        "图片路径无效或文件已移除".to_string(),
+                                    );
                                 }
                                 app.state.lightbox = Some(lb);
                             } else {
@@ -1505,108 +2221,12 @@ impl AppWindow {
                     self.show_toast(if pinned {
                         "窗口已置顶固定"
                     } else {
-                        "已取消窗口置顶"
+                        "已取消置顶（点窗外自动隐藏）"
                     });
                     need_redraw = true;
                 }
-                UiCommand::ApplyConfigChanged {
-                    autostart_changed,
-                    theme_changed,
-                    thumb_height_changed,
-                    hotkey_changed,
-                    font_scale_changed,
-                } => {
-                    if let Some(enabled) = autostart_changed {
-                        match autostart::set_autostart(enabled) {
-                            Ok(()) => {
-                                self.show_toast(if enabled {
-                                    "已开启开机自启动"
-                                } else {
-                                    "已关闭开机自启动"
-                                });
-                            }
-                            Err(e) => {
-                                if let Ok(mut app) = self.state.try_borrow_mut() {
-                                    app.cfg.auto_start = autostart::is_autostart_enabled();
-                                }
-                                self.show_toast(format!("自启设置失败: {e}"));
-                            }
-                        }
-                    }
-
-                    if theme_changed {
-                        if let Ok(mut guard) = self.state.try_borrow_mut() {
-                            let app = &mut *guard;
-                            app.palette = ThemePalette::resolve(
-                                app.cfg.theme,
-                                autostart::system_prefers_dark(),
-                            );
-                        }
-                        self.apply_theme_resources();
-                    }
-
-                    if font_scale_changed {
-                        if let Ok(mut app) = self.state.try_borrow_mut() {
-                            let fs = app.cfg.font_scale;
-                            app.state.font_scale = fs;
-                        }
-                        self.rebuild_and_apply_edit_font();
-                        need_sync_edits = true;
-                    }
-
-                    if hotkey_changed {
-                        let ok = self.register_global_hotkey();
-                        if ok {
-                            let hk = self
-                                .state
-                                .try_borrow()
-                                .map(|a| a.cfg.hotkey.clone())
-                                .unwrap_or_default();
-                            self.show_toast(format!("呼出热键已切换为 {hk}"));
-                        } else {
-                            self.show_toast("该热键已被其他程序占用");
-                        }
-                    }
-
-                    if thumb_height_changed {
-                        if let Ok(mut guard) = self.state.try_borrow_mut() {
-                            let app = &mut *guard;
-                            app.renderer.clear_gpu_bitmaps();
-                            app.pixel_cache.clear();
-                            app.in_flight_thumbs.clear();
-                            app.thumb_generation = app.thumb_generation.wrapping_add(1);
-                            app.request_visible_thumbs();
-                        }
-                    }
-
-                    if let Ok(app) = self.state.try_borrow() {
-                        let _ = app.cfg.save(&app.paths.config_path);
-                    }
-                    need_redraw = true;
-                }
-                UiCommand::OpenDataDir => {
-                    let dir_str = {
-                        let Ok(mut app) = self.state.try_borrow_mut() else {
-                            continue;
-                        };
-                        app.suppress_deactivate_until =
-                            Some(Instant::now() + Duration::from_millis(800));
-                        app.paths.data_dir.to_string_lossy().into_owned()
-                    };
-                    let wide = to_wide(&dir_str);
-                    unsafe {
-                        ShellExecuteW(
-                            self.hwnd,
-                            w!("open"),
-                            PCWSTR(wide.as_ptr()),
-                            PCWSTR::null(),
-                            PCWSTR::null(),
-                            SW_SHOWNORMAL,
-                        );
-                    }
-                }
-                UiCommand::ShowToast(msg) => {
-                    self.show_toast(msg);
+                UiCommand::OpenSettingsWindow => {
+                    self.open_settings_window(None);
                 }
             }
         }
@@ -1643,7 +2263,6 @@ impl AppWindow {
         let outcome =
             clipboard::write_item_to_clipboard(self.hwnd, &item, &images_dir, plain_only);
 
-        // 无论结果成败，只要写回阶段改变过系统剪贴板，都更新序列号与 600ms 指纹防自循环
         if let Ok(mut guard) = self.state.try_borrow_mut() {
             let app = &mut *guard;
             if let Some(seq) = outcome.seq_after {
@@ -1672,7 +2291,6 @@ impl AppWindow {
 
             let mut pasted = false;
             if let Some(prev) = valid_target {
-                // 关键：在 EcoRust 仍持有前台权限时先切回目标窗口，再隐藏自身
                 let fg_called = unsafe { SetForegroundWindow(prev).as_bool() };
                 if fg_called {
                     if !pinned {
@@ -1713,21 +2331,11 @@ impl AppWindow {
                 self.show_toast("已复制到剪贴板，请手动 Ctrl+V");
             }
         } else {
-            let need_reload = self
-                .state
-                .try_borrow()
-                .map(|a| a.dirty_data && a.visible)
-                .unwrap_or(false);
-            if need_reload {
-                if let Ok(mut app) = self.state.try_borrow_mut() {
-                    app.reload_list(false, false);
-                }
-                self.invalidate();
-            }
+            // 单击复制时保持当前列表位置稳定（不打断紧随其后的双击粘贴），下次打开或筛选时按新时间戳排序
             self.show_toast(if plain_only {
                 "已复制纯文本"
             } else {
-                "已复制到剪贴板"
+                "已复制到剪贴板，可直接 Ctrl+V"
             });
         }
     }
@@ -1756,7 +2364,6 @@ impl AppWindow {
             let Ok(mut app) = self.state.try_borrow_mut() else {
                 return;
             };
-            // 600ms 内容指纹防自循环兜底
             let fp_hash = stable_hash64(clip.value.as_bytes());
             if let Some((self_ty, self_hash, self_at)) = app.last_self_write {
                 if self_at.elapsed() < Duration::from_millis(SELF_WRITE_GUARD_MS)
@@ -1810,6 +2417,14 @@ impl AppWindow {
         if need_invalidate {
             self.invalidate();
         }
+        if !self.pref_hwnd.get().0.is_null() {
+            if let Ok(mut app) = self.state.try_borrow_mut() {
+                if let Ok(counts) = app.db.group_counts() {
+                    app.state.counts = counts;
+                }
+            }
+            self.invalidate_pref();
+        }
     }
 
     fn show_tray_menu(&self) {
@@ -1820,7 +2435,6 @@ impl AppWindow {
             app.cfg.hotkey.clone()
         };
 
-        // 释放全部借用后再进入模态 TrackPopupMenu，防止同步重入 WM_ACTIVATE/WM_PAINT 产生 aliasing UB
         self.in_tray_menu.set(true);
         let cmd = unsafe {
             let Ok(hmenu) = CreatePopupMenu() else {
@@ -1828,7 +2442,7 @@ impl AppWindow {
                 return;
             };
             let open_lbl = to_wide(&format!("打开 EcoRust ({hotkey})"));
-            let settings_lbl = to_wide("设置");
+            let settings_lbl = to_wide("偏好设置");
             let autostart_lbl = to_wide("开机自启动");
             let exit_lbl = to_wide("退出");
 
@@ -1883,13 +2497,7 @@ impl AppWindow {
 
         match cmd {
             TRAY_CMD_OPEN => self.show_window(false),
-            TRAY_CMD_SETTINGS => {
-                if let Ok(mut app) = self.state.try_borrow_mut() {
-                    app.state.settings_open = true;
-                    app.state.settings_scroll_y = 0.0;
-                }
-                self.show_window(false);
-            }
+            TRAY_CMD_SETTINGS => self.open_settings_window(None),
             TRAY_CMD_AUTOSTART => {
                 let target = !autostart::is_autostart_enabled();
                 if autostart::set_autostart(target).is_ok() {
@@ -1898,6 +2506,7 @@ impl AppWindow {
                         app.cfg.auto_start = target;
                         let _ = app.cfg.save(&app.paths.config_path);
                     }
+                    self.invalidate_pref();
                 }
             }
             TRAY_CMD_EXIT => unsafe {
@@ -1918,15 +2527,26 @@ impl AppWindow {
             let Some(out) = app.screenshot_out.take() else {
                 return;
             };
-            let _ = app.paint_now();
             out
         };
 
-        unsafe {
-            let _ = UpdateWindow(self.search_edit);
-        }
-        if let Err(e) = capture_window_screenshot(self.hwnd, &out_path) {
-            *self.screenshot_error.borrow_mut() = Some(e);
+        let pref_hwnd = self.pref_hwnd.get();
+        if !pref_hwnd.0.is_null() {
+            self.paint_pref_window();
+            if let Err(e) = capture_window_screenshot(pref_hwnd, &out_path) {
+                *self.screenshot_error.borrow_mut() = Some(e);
+            }
+            self.close_settings_window();
+        } else {
+            if let Ok(mut app) = self.state.try_borrow_mut() {
+                let _ = app.paint_now();
+            }
+            unsafe {
+                let _ = UpdateWindow(self.search_edit);
+            }
+            if let Err(e) = capture_window_screenshot(self.hwnd, &out_path) {
+                *self.screenshot_error.borrow_mut() = Some(e);
+            }
         }
         unsafe {
             let _ = DestroyWindow(self.hwnd);
@@ -1968,7 +2588,6 @@ impl AppWindow {
                 let h = app.state.viewport_h;
                 let b = RESIZE_BORDER_DIP;
                 let metrics = app.state.metrics();
-                // 列表高度范围内右侧缩放热区收窄为 3.0 DIP，确保右侧 [w - 8.5, w - 3.0] 细滚动条 100% 好拖不被截走
                 let right_b = if y >= metrics.list_rect.top && y <= metrics.list_rect.bottom {
                     LIST_RIGHT_RESIZE_BORDER_DIP
                 } else {
@@ -2023,14 +2642,13 @@ impl AppWindow {
                 if let Ok(mut guard) = self.state.try_borrow_mut() {
                     let app = &mut *guard;
                     app.dpi = new_dpi;
-                    // 清空旧 DPI 的 GPU/CPU 缩略图缓存并推进代际，避免旧低清图复用
+                    app.state.dpi_scale = (new_dpi as f32) / 96.0;
                     app.renderer.clear_gpu_bitmaps();
                     app.pixel_cache.clear();
                     app.in_flight_thumbs.clear();
                     app.thumb_generation = app.thumb_generation.wrapping_add(1);
                 }
                 self.rebuild_and_apply_edit_font();
-                // 仅交由 SetWindowPos -> WM_SIZE 单点执行 renderer.resize 与重排
                 unsafe {
                     let _ = SetWindowPos(
                         self.hwnd,
@@ -2209,7 +2827,9 @@ impl AppWindow {
                     let keeps_child_focus = cmds.iter().any(|c| {
                         matches!(
                             c,
-                            UiCommand::FocusSearchInput | UiCommand::OpenNoteEditor { .. }
+                            UiCommand::FocusSearchInput
+                                | UiCommand::OpenNoteEditor { .. }
+                                | UiCommand::OpenSettingsWindow
                         )
                     });
                     let focus_main = !keeps_child_focus && state.note_editor.is_none();
@@ -2288,7 +2908,6 @@ impl AppWindow {
             }
             WM_KEYDOWN | WM_USER_EDIT_KEY => {
                 let vk = wparam.0 as u32;
-                // 对齐原版 EcoPaste `Search/index.tsx`：搜索框内按 ↑/↓/Enter 时将焦点切回主列表，不再抢列表操作
                 if msg == WM_USER_EDIT_KEY && matches!(vk, 0x0D | 0x26 | 0x28) {
                     unsafe {
                         let _ = SetFocus(self.hwnd);
@@ -2375,7 +2994,7 @@ impl AppWindow {
                 if active_state != WA_INACTIVE {
                     if lparam.0 != 0 {
                         let prev = HWND(lparam.0 as *mut core::ffi::c_void);
-                        if is_valid_paste_target(prev, self.hwnd) {
+                        if is_valid_paste_target(prev, self.hwnd) && prev != self.pref_hwnd.get() {
                             if let Ok(mut app) = self.state.try_borrow_mut() {
                                 app.prev_foreground = Some(prev);
                             }
@@ -2389,6 +3008,7 @@ impl AppWindow {
                         !app.cfg.pinned
                             && app.state.note_editor.is_none()
                             && !suppress_active
+                            && self.pref_hwnd.get().0.is_null()
                     } else {
                         false
                     };
@@ -2407,17 +3027,13 @@ impl AppWindow {
                         if let Ok(mut guard) = self.state.try_borrow_mut() {
                             let app = &mut *guard;
                             if !app.visible {
-                                // 1. 释放 DXGI 交换链与全部 GPU 纹理
                                 app.renderer.drop_target();
-                                // 2. 释放 CPU 缩略图缓存并推进代际丢弃在途解码
                                 app.pixel_cache.clear();
                                 app.in_flight_thumbs.clear();
                                 app.thumb_generation = app.thumb_generation.wrapping_add(1);
-                                // 3. 清空列表条目内存，下次呼出按需重查
                                 app.state.items.clear();
                                 app.state.items.shrink_to_fit();
                                 app.dirty_data = true;
-                                // 4. WAL 检查点 + SQLite shrink_memory + 进程工作集裁剪
                                 app.db.checkpoint_passive();
                                 clipboard::trim_working_set();
                             }
@@ -2445,6 +3061,31 @@ impl AppWindow {
                             app.reload_list(true, false);
                         }
                         self.invalidate();
+                    }
+                    TIMER_FOCUS_GUARD => {
+                        if !self.screenshot_mode && !self.in_tray_menu.get() {
+                            let should_check = if let Ok(app) = self.state.try_borrow() {
+                                let suppress_active = app
+                                    .suppress_deactivate_until
+                                    .is_some_and(|until| Instant::now() < until);
+                                app.visible
+                                    && !app.cfg.pinned
+                                    && app.state.note_editor.is_none()
+                                    && !suppress_active
+                                    && self.pref_hwnd.get().0.is_null()
+                            } else {
+                                false
+                            };
+                            if should_check {
+                                let fg = unsafe { GetForegroundWindow() };
+                                let still_ours = fg == self.hwnd
+                                    || (!fg.0.is_null()
+                                        && unsafe { IsChild(self.hwnd, fg).as_bool() });
+                                if !still_ours {
+                                    self.hide_window();
+                                }
+                            }
+                        }
                     }
                     TIMER_SCREENSHOT => {
                         self.finish_screenshot();
@@ -2481,7 +3122,6 @@ unsafe extern "system" fn main_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    // 无边框可缩放窗口：在首帧创建期即刻吞掉非客户区边框并跳过背景擦除，无需触碰 RefCell
     if msg == WM_NCCALCSIZE && wparam.0 != 0 {
         return LRESULT(0);
     }
@@ -2492,6 +3132,28 @@ unsafe extern "system" fn main_wnd_proc(
     if !ptr.is_null() {
         let win = &*ptr;
         if let Some(res) = win.handle_message(msg, wparam, lparam) {
+            return res;
+        }
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+unsafe extern "system" fn pref_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if msg == WM_NCCALCSIZE && wparam.0 != 0 {
+        return LRESULT(0);
+    }
+    if msg == WM_ERASEBKGND {
+        return LRESULT(1);
+    }
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const AppWindow;
+    if !ptr.is_null() {
+        let win = &*ptr;
+        if let Some(res) = win.handle_pref_message(hwnd, msg, wparam, lparam) {
             return res;
         }
     }
@@ -2582,7 +3244,6 @@ unsafe extern "system" fn search_edit_subclass_proc(
             }
         }
         0x0318 => {
-            // WM_PRINTCLIENT: 先整块涂满主题底色，再交给 EDIT 绘制文本与自定义占位符，避免底边露黑线
             let hdc = HDC(wparam.0 as *mut core::ffi::c_void);
             if !hdc.0.is_null() {
                 if let Ok(app) = win.state.try_borrow() {
@@ -2745,6 +3406,34 @@ unsafe extern "system" fn note_edit_subclass_proc(
         _ => {}
     }
     DefSubclassProc(hwnd, msg, wparam, lparam)
+}
+
+/// 强制将窗口提升到真实前台激活态（解决热键/托盘/二次启动未拿前台导致失焦不自动隐藏的问题）。
+fn force_foreground_window(hwnd: HWND) {
+    unsafe {
+        let _ = SetForegroundWindow(hwnd);
+        if GetForegroundWindow() == hwnd {
+            return;
+        }
+        let fg = GetForegroundWindow();
+        let fg_tid = if !fg.0.is_null() {
+            GetWindowThreadProcessId(fg, None)
+        } else {
+            0
+        };
+        let cur_tid = GetCurrentThreadId();
+        if fg_tid != 0 && fg_tid != cur_tid {
+            let attached = AttachThreadInput(cur_tid, fg_tid, true).as_bool();
+            let _ = BringWindowToTop(hwnd);
+            let _ = SetForegroundWindow(hwnd);
+            if attached {
+                let _ = AttachThreadInput(cur_tid, fg_tid, false);
+            }
+        } else {
+            let _ = BringWindowToTop(hwnd);
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
 }
 
 fn is_valid_paste_target(hwnd: HWND, self_hwnd: HWND) -> bool {
@@ -2980,6 +3669,7 @@ fn load_app_icon(hinst: HINSTANCE) -> HICON {
     }
 }
 
+/// 启用 Win11 圆角 + 深浅沉浸模式 + `DwmExtendFrameIntoClientArea` 真·四周立体桌面阴影。
 fn apply_dwm_attributes(hwnd: HWND, is_dark: bool) {
     unsafe {
         let pref: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
@@ -2996,6 +3686,13 @@ fn apply_dwm_attributes(hwnd: HWND, is_dark: bool) {
             (&dark_val as *const i32).cast(),
             size_of::<i32>() as u32,
         );
+        let margins = MARGINS {
+            cxLeftWidth: 0,
+            cxRightWidth: 0,
+            cyTopHeight: 0,
+            cyBottomHeight: 1,
+        };
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
     }
 }
 
@@ -3017,10 +3714,10 @@ fn capture_window_screenshot(hwnd: HWND, out_path: &Path) -> Result<(), String> 
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
                 biWidth: w,
-                biHeight: -h, // top-down DIB
+                biHeight: -h,
                 biPlanes: 1,
                 biBitCount: 32,
-                biCompression: 0, // BI_RGB
+                biCompression: 0,
                 ..Default::default()
             },
             ..Default::default()
@@ -3050,7 +3747,6 @@ fn capture_window_screenshot(hwnd: HWND, out_path: &Path) -> Result<(), String> 
         let mut bgra = vec![0u8; byte_len];
         if ok && !bits_ptr.is_null() {
             core::ptr::copy_nonoverlapping(bits_ptr as *const u8, bgra.as_mut_ptr(), byte_len);
-            // PrintWindow 对 GDI/D2D 不透明像素可能写入 alpha=0，统一置满 255
             for px in bgra.chunks_exact_mut(4) {
                 px[3] = 255;
             }
@@ -3147,7 +3843,7 @@ fn parse_hotkey(spec: &str) -> (HOT_KEY_MODIFIERS, u32) {
             s if s.starts_with('F') => {
                 if let Ok(n) = s[1..].parse::<u32>() {
                     if (1..=12).contains(&n) {
-                        vk = 0x6F + n; // VK_F1 = 0x70
+                        vk = 0x6F + n;
                     }
                 }
             }

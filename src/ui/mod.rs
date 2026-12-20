@@ -1,4 +1,4 @@
-//! Direct2D 界面状态机、纯事件路由与命令模型。
+//! Direct2D 主浮窗界面状态机、纯事件路由与命令模型。
 
 pub mod layout;
 pub mod lightbox;
@@ -6,7 +6,7 @@ pub mod renderer;
 pub mod settings_ui;
 
 use crate::{
-    config::{AppConfig, PasteTrigger},
+    config::{AppConfig, PasteTrigger, UiStyle},
     model::{CategoryTab, ClipItem, ClipType, GroupCounts},
 };
 
@@ -16,10 +16,9 @@ use self::{
         ensure_index_visible, hit_test_main, HitZone, LayoutMetrics, VirtualListLayout,
     },
     lightbox::{LightboxAction, LightboxLayout, LightboxState},
-    settings_ui::{SettingsAction, SettingsLayout},
 };
 
-/// 鼠标光标视觉类型（遵守 `wawlove`：空白区保持普通箭头，可点项统一手型）。
+/// 鼠标光标视觉类型（空白区保持普通箭头，可点项统一手型）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CursorKind {
     Arrow,
@@ -94,18 +93,10 @@ pub enum UiCommand {
     RevealItemFile(String),
     OpenUrl(String),
     TogglePinned,
-    ApplyConfigChanged {
-        autostart_changed: Option<bool>,
-        theme_changed: bool,
-        thumb_height_changed: bool,
-        hotkey_changed: bool,
-        font_scale_changed: bool,
-    },
-    OpenDataDir,
-    ShowToast(String),
+    OpenSettingsWindow,
 }
 
-/// 主窗口全部逻辑 UI 状态。
+/// 主浮窗全部逻辑 UI 状态。
 pub struct UiState {
     pub tab: CategoryTab,
     pub query: String,
@@ -114,23 +105,22 @@ pub struct UiState {
     pub counts: GroupCounts,
     pub selected_index: Option<usize>,
     pub hovered: HitZone,
+    pub pressed: HitZone,
     pub scroll_y: f32,
     pub viewport_w: f32,
     pub viewport_h: f32,
     pub font_scale: f32,
+    pub ui_style: UiStyle,
+    pub dpi_scale: f32,
     pub hotkey_registered: bool,
     pub search_focused: bool,
     pub search_edit_hovered: bool,
     pub dragging_scrollbar: bool,
     pub scrollbar_drag_offset: f32,
-    pub dragging_settings_scrollbar: bool,
-    pub settings_scrollbar_drag_offset: f32,
     pub context_menu: Option<ContextMenuState>,
     pub delete_confirm: Option<DeleteConfirmState>,
     pub note_editor: Option<NoteEditorState>,
     pub lightbox: Option<LightboxState>,
-    pub settings_open: bool,
-    pub settings_scroll_y: f32,
     pub toast: Option<ToastState>,
     pub loading_more: bool,
 }
@@ -145,23 +135,22 @@ impl UiState {
             counts: GroupCounts::default(),
             selected_index: None,
             hovered: HitZone::None,
+            pressed: HitZone::None,
             scroll_y: 0.0,
             viewport_w,
             viewport_h,
             font_scale: 1.0,
+            ui_style: UiStyle::EcoPaste,
+            dpi_scale: 1.0,
             hotkey_registered: true,
             search_focused: false,
             search_edit_hovered: false,
             dragging_scrollbar: false,
             scrollbar_drag_offset: 0.0,
-            dragging_settings_scrollbar: false,
-            settings_scrollbar_drag_offset: 0.0,
             context_menu: None,
             delete_confirm: None,
             note_editor: None,
             lightbox: None,
-            settings_open: false,
-            settings_scroll_y: 0.0,
             toast: None,
             loading_more: false,
         }
@@ -170,25 +159,34 @@ impl UiState {
     /// 当前是否有全窗/弹窗遮罩覆盖主列表（用于及时隐藏原生 `search_edit` 防止穿透）。
     pub fn has_blocking_overlay(&self) -> bool {
         self.lightbox.is_some()
-            || self.settings_open
             || self.delete_confirm.is_some()
             || self.note_editor.is_some()
             || self.context_menu.is_some()
     }
 
     pub fn metrics(&self) -> LayoutMetrics {
-        LayoutMetrics::compute(self.viewport_w, self.viewport_h, self.font_scale)
+        LayoutMetrics::compute(
+            self.viewport_w,
+            self.viewport_h,
+            self.font_scale,
+            self.ui_style,
+        )
     }
 
     pub fn virtual_list(&self, cfg: &AppConfig) -> VirtualListLayout {
-        let m = LayoutMetrics::compute(self.viewport_w, self.viewport_h, cfg.font_scale);
+        let m = LayoutMetrics::compute(
+            self.viewport_w,
+            self.viewport_h,
+            cfg.font_scale,
+            cfg.ui_style,
+        );
         compute_virtual_list(
             &self.items,
             m.list_rect,
             m.scrollbar_track_rect,
             self.scroll_y,
-            cfg.card_thumb_height,
-            cfg.font_scale,
+            cfg,
+            self.dpi_scale,
         )
     }
 
@@ -216,9 +214,9 @@ impl UiState {
         self.delete_confirm = None;
         self.note_editor = None;
         self.hovered = HitZone::None;
+        self.pressed = HitZone::None;
         self.search_edit_hovered = false;
         self.dragging_scrollbar = false;
-        self.dragging_settings_scrollbar = false;
 
         let mut cmds = Vec::new();
         if cfg.clear_search_on_show && !self.query.is_empty() {
@@ -241,11 +239,10 @@ impl UiState {
         self.delete_confirm = None;
         self.note_editor = None;
         self.lightbox = None;
-        self.settings_open = false;
         self.hovered = HitZone::None;
+        self.pressed = HitZone::None;
         self.search_edit_hovered = false;
         self.dragging_scrollbar = false;
-        self.dragging_settings_scrollbar = false;
     }
 
     /// 返回当前可见区域（含前后 2 张预读缓冲）内需要解码缩略图的图片条目 `(id, value, width, height)`。
@@ -255,7 +252,8 @@ impl UiState {
             return Vec::new();
         }
         let first = vlist.visible_cards[0].index.saturating_sub(2);
-        let last = (vlist.visible_cards.last().map(|c| c.index).unwrap_or(0) + 3).min(self.items.len());
+        let last =
+            (vlist.visible_cards.last().map(|c| c.index).unwrap_or(0) + 3).min(self.items.len());
         let mut out = Vec::new();
         for item in &self.items[first..last] {
             if item.clip_type == ClipType::Image && !item.value.trim().is_empty() {
@@ -316,25 +314,19 @@ impl UiState {
             return layout.hit_test(x, y);
         }
 
-        if self.settings_open {
-            let layout = SettingsLayout::compute(
-                self.viewport_w,
-                self.viewport_h,
-                cfg,
-                self.settings_scroll_y,
-                self.hotkey_registered,
-            );
-            return layout.hit_test(x, y);
-        }
-
-        let m = LayoutMetrics::compute(self.viewport_w, self.viewport_h, cfg.font_scale);
+        let m = LayoutMetrics::compute(
+            self.viewport_w,
+            self.viewport_h,
+            cfg.font_scale,
+            cfg.ui_style,
+        );
         let vlist = compute_virtual_list(
             &self.items,
             m.list_rect,
             m.scrollbar_track_rect,
             self.scroll_y,
-            cfg.card_thumb_height,
-            cfg.font_scale,
+            cfg,
+            self.dpi_scale,
         );
         hit_test_main(&m, &vlist, !self.query.is_empty(), x, y)
     }
@@ -348,6 +340,7 @@ impl UiState {
             | HitZone::SettingsButton
             | HitZone::Card(_)
             | HitZone::CardCopy(_)
+            | HitZone::CardPreview(_)
             | HitZone::CardFavorite(_)
             | HitZone::CardDelete(_)
             | HitZone::ScrollbarThumb
@@ -357,10 +350,7 @@ impl UiState {
             | HitZone::ModalCancel
             | HitZone::LightboxAction(_)
             | HitZone::LightboxScrollbarThumb
-            | HitZone::LightboxScrollbarTrack
-            | HitZone::SettingsControl(_)
-            | HitZone::SettingsScrollbarThumb
-            | HitZone::SettingsScrollbarTrack => CursorKind::Hand,
+            | HitZone::LightboxScrollbarTrack => CursorKind::Hand,
             HitZone::LightboxCanvas => {
                 if self.lightbox.as_ref().is_some_and(|lb| lb.is_image()) {
                     CursorKind::Hand
@@ -371,22 +361,31 @@ impl UiState {
             HitZone::None
             | HitZone::ContextMenuBackdrop
             | HitZone::ModalBackdrop
-            | HitZone::LightboxBackdrop
-            | HitZone::SettingsBackdrop => CursorKind::Arrow,
+            | HitZone::LightboxBackdrop => CursorKind::Arrow,
         }
     }
 
-    pub fn on_mouse_move(&mut self, x: f32, y: f32, cfg: &AppConfig) -> (bool, CursorKind, Vec<UiCommand>) {
+    pub fn on_mouse_move(
+        &mut self,
+        x: f32,
+        y: f32,
+        cfg: &AppConfig,
+    ) -> (bool, CursorKind, Vec<UiCommand>) {
         let mut cmds = Vec::new();
         if self.dragging_scrollbar {
-            let m = LayoutMetrics::compute(self.viewport_w, self.viewport_h, cfg.font_scale);
+            let m = LayoutMetrics::compute(
+                self.viewport_w,
+                self.viewport_h,
+                cfg.font_scale,
+                cfg.ui_style,
+            );
             let vlist = compute_virtual_list(
                 &self.items,
                 m.list_rect,
                 m.scrollbar_track_rect,
                 self.scroll_y,
-                cfg.card_thumb_height,
-                cfg.font_scale,
+                cfg,
+                self.dpi_scale,
             );
             if let Some(thumb) = vlist.scrollbar_thumb {
                 let travel = (m.scrollbar_track_rect.height() - thumb.height()).max(1.0);
@@ -398,26 +397,6 @@ impl UiState {
                     cmds.push(UiCommand::LoadMoreIfNeeded);
                 }
                 return (true, CursorKind::Hand, cmds);
-            }
-        }
-
-        if self.dragging_settings_scrollbar && self.settings_open {
-            let layout = SettingsLayout::compute(
-                self.viewport_w,
-                self.viewport_h,
-                cfg,
-                self.settings_scroll_y,
-                self.hotkey_registered,
-            );
-            if let Some(thumb) = layout.scrollbar_thumb {
-                if layout.max_scroll > 0.5 {
-                    let travel = (layout.scrollbar_track.height() - thumb.height()).max(1.0);
-                    let new_top = (y - self.settings_scrollbar_drag_offset)
-                        .clamp(layout.scrollbar_track.top, layout.scrollbar_track.top + travel);
-                    let ratio = (new_top - layout.scrollbar_track.top) / travel;
-                    self.settings_scroll_y = (ratio * layout.max_scroll).clamp(0.0, layout.max_scroll);
-                    return (true, CursorKind::Hand, cmds);
-                }
             }
         }
 
@@ -454,17 +433,28 @@ impl UiState {
     }
 
     pub fn on_mouse_leave(&mut self) -> bool {
+        let mut changed = false;
         if self.hovered != HitZone::None {
             self.hovered = HitZone::None;
-            true
-        } else {
-            false
+            changed = true;
         }
+        if self.pressed != HitZone::None {
+            self.pressed = HitZone::None;
+            changed = true;
+        }
+        changed
     }
 
-    pub fn on_left_down(&mut self, x: f32, y: f32, cfg: &mut AppConfig) -> Vec<UiCommand> {
+    pub fn on_left_down(&mut self, x: f32, y: f32, cfg: &AppConfig) -> Vec<UiCommand> {
         let hit = self.hit_test(x, y, cfg);
         self.hovered = hit;
+        self.pressed = match hit {
+            HitZone::None
+            | HitZone::ContextMenuBackdrop
+            | HitZone::ModalBackdrop
+            | HitZone::LightboxBackdrop => HitZone::None,
+            other => other,
+        };
 
         match hit {
             HitZone::ModalConfirm => {
@@ -481,7 +471,6 @@ impl UiState {
                     self.delete_confirm = None;
                     return vec![UiCommand::Redraw];
                 }
-                // 备注编辑弹窗有草稿防误触，仅“取消”按钮关闭，点击空白不丢稿（遵循 wawlove）
                 if matches!(hit, HitZone::ModalCancel) && self.note_editor.is_some() {
                     return vec![UiCommand::CloseNoteEditor];
                 }
@@ -549,50 +538,6 @@ impl UiState {
                 Vec::new()
             }
             HitZone::LightboxAction(action) => self.dispatch_lightbox_action(action),
-            HitZone::SettingsBackdrop => {
-                self.settings_open = false;
-                self.dragging_settings_scrollbar = false;
-                vec![UiCommand::Redraw]
-            }
-            HitZone::SettingsScrollbarThumb => {
-                let layout = SettingsLayout::compute(
-                    self.viewport_w,
-                    self.viewport_h,
-                    cfg,
-                    self.settings_scroll_y,
-                    self.hotkey_registered,
-                );
-                if let Some(thumb) = layout.scrollbar_thumb {
-                    self.dragging_settings_scrollbar = true;
-                    self.settings_scrollbar_drag_offset = y - thumb.top;
-                    return vec![UiCommand::Redraw];
-                }
-                Vec::new()
-            }
-            HitZone::SettingsScrollbarTrack => {
-                let layout = SettingsLayout::compute(
-                    self.viewport_w,
-                    self.viewport_h,
-                    cfg,
-                    self.settings_scroll_y,
-                    self.hotkey_registered,
-                );
-                if let Some(thumb) = layout.scrollbar_thumb {
-                    if layout.max_scroll > 0.5 {
-                        let travel = (layout.scrollbar_track.height() - thumb.height()).max(1.0);
-                        let target_top = (y - thumb.height() * 0.5).clamp(
-                            layout.scrollbar_track.top,
-                            layout.scrollbar_track.top + travel,
-                        );
-                        let ratio = (target_top - layout.scrollbar_track.top) / travel;
-                        self.settings_scroll_y =
-                            (ratio * layout.max_scroll).clamp(0.0, layout.max_scroll);
-                        return vec![UiCommand::Redraw];
-                    }
-                }
-                Vec::new()
-            }
-            HitZone::SettingsControl(action) => self.dispatch_settings_action(action, cfg),
             HitZone::SearchBox => vec![UiCommand::FocusSearchInput],
             HitZone::SearchClear => {
                 self.query.clear();
@@ -614,10 +559,8 @@ impl UiState {
             }
             HitZone::PinButton => vec![UiCommand::TogglePinned],
             HitZone::SettingsButton => {
-                self.settings_open = true;
-                self.settings_scroll_y = 0.0;
                 self.context_menu = None;
-                vec![UiCommand::Redraw]
+                vec![UiCommand::OpenSettingsWindow, UiCommand::Redraw]
             }
             HitZone::ScrollbarThumb => {
                 let vlist = self.virtual_list(cfg);
@@ -647,10 +590,20 @@ impl UiState {
             HitZone::CardCopy(idx) => {
                 self.selected_index = Some(idx);
                 if let Some(item) = self.items.get(idx) {
-                    return vec![UiCommand::CopyItemOnly {
-                        id: item.id.clone(),
-                        plain_only: false,
-                    }];
+                    return vec![
+                        UiCommand::CopyItemOnly {
+                            id: item.id.clone(),
+                            plain_only: false,
+                        },
+                        UiCommand::Redraw,
+                    ];
+                }
+                Vec::new()
+            }
+            HitZone::CardPreview(idx) => {
+                self.selected_index = Some(idx);
+                if let Some(item) = self.items.get(idx) {
+                    return vec![UiCommand::OpenPreview(item.id.clone())];
                 }
                 Vec::new()
             }
@@ -667,13 +620,27 @@ impl UiState {
             }
             HitZone::Card(idx) => {
                 self.selected_index = Some(idx);
-                if cfg.paste_trigger == PasteTrigger::SingleClick {
-                    if let Some(item) = self.items.get(idx) {
-                        return vec![UiCommand::PasteItem {
-                            id: item.id.clone(),
-                            plain_only: false,
-                        }];
+                match cfg.paste_trigger {
+                    PasteTrigger::SingleCopyDoublePaste => {
+                        if let Some(item) = self.items.get(idx) {
+                            return vec![
+                                UiCommand::CopyItemOnly {
+                                    id: item.id.clone(),
+                                    plain_only: false,
+                                },
+                                UiCommand::Redraw,
+                            ];
+                        }
                     }
+                    PasteTrigger::SingleClick => {
+                        if let Some(item) = self.items.get(idx) {
+                            return vec![UiCommand::PasteItem {
+                                id: item.id.clone(),
+                                plain_only: false,
+                            }];
+                        }
+                    }
+                    PasteTrigger::DoubleClick => {}
                 }
                 vec![UiCommand::Redraw]
             }
@@ -683,12 +650,12 @@ impl UiState {
 
     pub fn on_left_up(&mut self) -> bool {
         let mut changed = false;
-        if self.dragging_scrollbar {
-            self.dragging_scrollbar = false;
+        if self.pressed != HitZone::None {
+            self.pressed = HitZone::None;
             changed = true;
         }
-        if self.dragging_settings_scrollbar {
-            self.dragging_settings_scrollbar = false;
+        if self.dragging_scrollbar {
+            self.dragging_scrollbar = false;
             changed = true;
         }
         if let Some(lb) = &mut self.lightbox {
@@ -706,7 +673,10 @@ impl UiState {
         let hit = self.hit_test(x, y, cfg);
         if let HitZone::Card(idx) = hit {
             self.selected_index = Some(idx);
-            if cfg.paste_trigger == PasteTrigger::DoubleClick {
+            if matches!(
+                cfg.paste_trigger,
+                PasteTrigger::SingleCopyDoublePaste | PasteTrigger::DoubleClick
+            ) {
                 if let Some(item) = self.items.get(idx) {
                     return vec![UiCommand::PasteItem {
                         id: item.id.clone(),
@@ -720,7 +690,6 @@ impl UiState {
 
     pub fn on_right_up(&mut self, x: f32, y: f32, cfg: &AppConfig) -> Vec<UiCommand> {
         if self.lightbox.is_some()
-            || self.settings_open
             || self.delete_confirm.is_some()
             || self.note_editor.is_some()
         {
@@ -731,6 +700,7 @@ impl UiState {
         let idx = match hit {
             HitZone::Card(i)
             | HitZone::CardCopy(i)
+            | HitZone::CardPreview(i)
             | HitZone::CardFavorite(i)
             | HitZone::CardDelete(i) => Some(i),
             _ => None,
@@ -738,7 +708,8 @@ impl UiState {
         if let Some(i) = idx {
             self.selected_index = Some(i);
             if let Some(item) = self.items.get(i) {
-                let mut entries: Vec<(ContextMenuAction, &'static str, bool)> = Vec::with_capacity(9);
+                let mut entries: Vec<(ContextMenuAction, &'static str, bool)> =
+                    Vec::with_capacity(9);
                 entries.push((ContextMenuAction::Copy, "复制", false));
                 entries.push((ContextMenuAction::EditNote, "备注", false));
                 match item.clip_type {
@@ -772,9 +743,17 @@ impl UiState {
                 ));
                 if item.clip_type == ClipType::Image {
                     entries.push((ContextMenuAction::RunOcr, "OCR 识图", false));
-                    entries.push((ContextMenuAction::RevealFile, "在文件资源管理器中显示", false));
+                    entries.push((
+                        ContextMenuAction::RevealFile,
+                        "在资源管理器中显示",
+                        false,
+                    ));
                 } else if item.clip_type == ClipType::Files || item.subtype == "path" {
-                    entries.push((ContextMenuAction::RevealFile, "在文件资源管理器中显示", false));
+                    entries.push((
+                        ContextMenuAction::RevealFile,
+                        "在资源管理器中显示",
+                        false,
+                    ));
                 }
                 entries.push((ContextMenuAction::Delete, "删除", true));
 
@@ -815,21 +794,6 @@ impl UiState {
             }
             return vec![UiCommand::Redraw];
         }
-        if self.settings_open {
-            let layout = SettingsLayout::compute(
-                self.viewport_w,
-                self.viewport_h,
-                cfg,
-                self.settings_scroll_y,
-                self.hotkey_registered,
-            );
-            if layout.max_scroll > 0.5 {
-                let step = -(delta as f32 / 120.0) * 48.0;
-                self.settings_scroll_y = (self.settings_scroll_y + step).clamp(0.0, layout.max_scroll);
-                return vec![UiCommand::Redraw];
-            }
-            return Vec::new();
-        }
 
         let vlist = self.virtual_list(cfg);
         let step = -(delta as f32 / 120.0) * 76.0;
@@ -845,8 +809,14 @@ impl UiState {
         cmds
     }
 
-    /// 键盘快捷键导航（`↑/↓/Enter/Space/Tab/Ctrl+F/Esc/Delete`）。
-    pub fn on_key_down(&mut self, vk: u32, ctrl: bool, shift: bool, cfg: &AppConfig) -> Vec<UiCommand> {
+    /// 键盘快捷键导航（`↑/↓/Enter/Space/Tab/Ctrl+F/Ctrl+D/Esc/Delete`）。
+    pub fn on_key_down(
+        &mut self,
+        vk: u32,
+        ctrl: bool,
+        shift: bool,
+        cfg: &AppConfig,
+    ) -> Vec<UiCommand> {
         const VK_TAB: u32 = 0x09;
         const VK_RETURN: u32 = 0x0D;
         const VK_ESCAPE: u32 = 0x1B;
@@ -889,11 +859,6 @@ impl UiState {
                 self.lightbox = None;
                 return vec![UiCommand::ClosePreview, UiCommand::Redraw];
             }
-            if self.settings_open {
-                self.settings_open = false;
-                self.dragging_settings_scrollbar = false;
-                return vec![UiCommand::Redraw];
-            }
             if !self.query.is_empty() {
                 self.query.clear();
                 return vec![
@@ -934,10 +899,6 @@ impl UiState {
                 }
                 _ => return Vec::new(),
             }
-        }
-
-        if self.settings_open {
-            return Vec::new();
         }
 
         let closed_menu = self.context_menu.take().is_some();
@@ -1096,7 +1057,9 @@ impl UiState {
                 UiCommand::Redraw,
             ],
             ContextMenuAction::Preview => vec![UiCommand::OpenPreview(item_id.to_string())],
-            ContextMenuAction::ToggleFavorite => vec![UiCommand::ToggleFavorite(item_id.to_string())],
+            ContextMenuAction::ToggleFavorite => {
+                vec![UiCommand::ToggleFavorite(item_id.to_string())]
+            }
             ContextMenuAction::EditNote => {
                 let current_note = self
                     .items
@@ -1167,90 +1130,74 @@ impl UiState {
             }
         }
     }
+}
 
-    fn dispatch_settings_action(
-        &mut self,
-        action: SettingsAction,
-        cfg: &mut AppConfig,
-    ) -> Vec<UiCommand> {
-        let mut autostart_changed = None;
-        let mut theme_changed = false;
-        let mut thumb_height_changed = false;
-        let mut hotkey_changed = false;
-        let mut font_scale_changed = false;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-        match action {
-            SettingsAction::CloseHeader | SettingsAction::CloseDone => {
-                self.settings_open = false;
-                self.dragging_settings_scrollbar = false;
-                return vec![UiCommand::Redraw];
-            }
-            SettingsAction::OpenDataDir => {
-                return vec![UiCommand::OpenDataDir];
-            }
-            SettingsAction::SetTheme(mode) => {
-                if cfg.theme != mode {
-                    cfg.theme = mode;
-                    theme_changed = true;
-                }
-            }
-            SettingsAction::SetThumbHeight(h) => {
-                if cfg.card_thumb_height != h {
-                    cfg.card_thumb_height = h;
-                    thumb_height_changed = true;
-                }
-            }
-            SettingsAction::SetFontScalePct(pct) => {
-                let next = ((pct as f32) / 100.0).clamp(0.85, 1.35);
-                if (cfg.font_scale - next).abs() > 0.005 {
-                    cfg.font_scale = next;
-                    self.font_scale = next;
-                    font_scale_changed = true;
-                }
-            }
-            SettingsAction::SetHotkey(hk) => {
-                if !cfg.hotkey.eq_ignore_ascii_case(hk) || !self.hotkey_registered {
-                    cfg.hotkey = hk.to_string();
-                    hotkey_changed = true;
-                }
-            }
-            SettingsAction::SetPasteTrigger(trigger) => {
-                cfg.paste_trigger = trigger;
-            }
-            SettingsAction::ToggleAutoFocusSearch => {
-                cfg.auto_focus_search = !cfg.auto_focus_search;
-            }
-            SettingsAction::ToggleClearSearchOnShow => {
-                cfg.clear_search_on_show = !cfg.clear_search_on_show;
-            }
-            SettingsAction::ToggleBackTopOnShow => {
-                cfg.back_top_on_show = !cfg.back_top_on_show;
-            }
-            SettingsAction::ToggleDeleteConfirm => {
-                cfg.delete_confirm = !cfg.delete_confirm;
-            }
-            SettingsAction::ToggleAutoSort => {
-                cfg.auto_sort = !cfg.auto_sort;
-            }
-            SettingsAction::ToggleOcrEnabled => {
-                cfg.ocr_enabled = !cfg.ocr_enabled;
-            }
-            SettingsAction::ToggleAutoStart => {
-                cfg.auto_start = !cfg.auto_start;
-                autostart_changed = Some(cfg.auto_start);
-            }
+    fn sample_item(id: &str) -> ClipItem {
+        ClipItem {
+            id: id.to_string(),
+            clip_type: ClipType::Text,
+            group: ClipType::Text.default_group(),
+            value: "hello".to_string(),
+            search: "hello".to_string(),
+            count: 5,
+            width: 0,
+            height: 0,
+            favorite: false,
+            create_time: "2026-12-20 12:00:00".to_string(),
+            note: String::new(),
+            subtype: String::new(),
+            is_truncated: false,
         }
+    }
 
-        cfg.clamp();
-        vec![
-            UiCommand::ApplyConfigChanged {
-                autostart_changed,
-                theme_changed,
-                thumb_height_changed,
-                hotkey_changed,
-                font_scale_changed,
-            },
-            UiCommand::Redraw,
-        ]
+    #[test]
+    fn single_copy_double_paste_and_pressed_state() {
+        let mut st = UiState::new(384.0, 650.0);
+        st.items.push(sample_item("item-1"));
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.paste_trigger, PasteTrigger::SingleCopyDoublePaste);
+
+        let vlist = st.virtual_list(&cfg);
+        let body = vlist.visible_cards[0].body_rect;
+
+        // 默认模式：单击复制、双击粘贴
+        let cmds_click = st.on_left_down(body.center_x(), body.center_y(), &cfg);
+        assert_eq!(st.pressed, HitZone::Card(0));
+        assert!(cmds_click.iter().any(|c| matches!(
+            c,
+            UiCommand::CopyItemOnly { id, plain_only: false } if id == "item-1"
+        )));
+        assert!(st.on_left_up());
+        assert_eq!(st.pressed, HitZone::None);
+
+        let cmds_dbl = st.on_left_double_click(body.center_x(), body.center_y(), &cfg);
+        assert!(cmds_dbl.iter().any(|c| matches!(
+            c,
+            UiCommand::PasteItem { id, plain_only: false } if id == "item-1"
+        )));
+
+        // 单击直接粘贴模式
+        cfg.paste_trigger = PasteTrigger::SingleClick;
+        let cmds_single = st.on_left_down(body.center_x(), body.center_y(), &cfg);
+        assert!(cmds_single.iter().any(|c| matches!(
+            c,
+            UiCommand::PasteItem { id, plain_only: false } if id == "item-1"
+        )));
+
+        // 仅双击粘贴模式：单击仅选中不复制，双击粘贴
+        cfg.paste_trigger = PasteTrigger::DoubleClick;
+        let cmds_sel = st.on_left_down(body.center_x(), body.center_y(), &cfg);
+        assert!(!cmds_sel
+            .iter()
+            .any(|c| matches!(c, UiCommand::CopyItemOnly { .. } | UiCommand::PasteItem { .. })));
+        let cmds_dbl2 = st.on_left_double_click(body.center_x(), body.center_y(), &cfg);
+        assert!(cmds_dbl2.iter().any(|c| matches!(
+            c,
+            UiCommand::PasteItem { id, plain_only: false } if id == "item-1"
+        )));
     }
 }

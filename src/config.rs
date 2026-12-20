@@ -28,22 +28,42 @@ impl Default for ThemeMode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum UiStyle {
+    /// 方案 A：原版 EcoPaste 舒适蓝白精修（纯白画布 + 细蓝选框 + 悬浮微胶囊操作条）。
+    EcoPaste,
+    /// 方案 B：微景深浮雕按钮（冷灰画布 + 纯白浮卡 + 软槽白滑块 + 左侧蓝竖条）。
+    Fluent,
+}
+
+impl Default for UiStyle {
+    fn default() -> Self {
+        Self::EcoPaste
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PasteTrigger {
-    DoubleClick,
+    /// 单击气泡立刻复制到剪贴板，双击自动切回原窗口粘贴（默认直觉手感）。
+    SingleCopyDoublePaste,
+    /// 单击气泡直接自动粘贴。
     SingleClick,
+    /// 单击仅选中，双击自动粘贴。
+    DoubleClick,
 }
 
 impl Default for PasteTrigger {
     fn default() -> Self {
-        Self::DoubleClick
+        Self::SingleCopyDoublePaste
     }
 }
 
-/// 应用核心配置（默认值 1:1 对齐用户原 EcoPaste `.store.json` 习惯）。
+/// 应用核心配置（默认对齐定稿版预览：自适应气泡 + 单击复制双击粘贴 + 永久保留）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
     pub theme: ThemeMode,
+    pub ui_style: UiStyle,
     pub hotkey: String,
     pub paste_trigger: PasteTrigger,
     pub auto_focus_search: bool,
@@ -59,7 +79,10 @@ pub struct AppConfig {
     pub window_y: Option<i32>,
     pub window_width: i32,
     pub window_height: i32,
+    /// 图片气泡最大展示高度（DIP）；小图自动按原高紧凑显示，大图不超过此高度。
     pub card_thumb_height: i32,
+    /// 长文本气泡最多展示行数（2..=5，默认 3 行，超出以省略号收起）。
+    pub max_preview_lines: u8,
     pub font_scale: f32,
     /// 保留条数上限：0 表示永久保留不自动清理。
     pub max_count: usize,
@@ -71,8 +94,9 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             theme: ThemeMode::Auto,
+            ui_style: UiStyle::EcoPaste,
             hotkey: "Alt+V".to_string(),
-            paste_trigger: PasteTrigger::DoubleClick,
+            paste_trigger: PasteTrigger::SingleCopyDoublePaste,
             auto_focus_search: false,
             clear_search_on_show: false,
             back_top_on_show: false,
@@ -84,9 +108,10 @@ impl Default for AppConfig {
             pinned: false,
             window_x: None,
             window_y: None,
-            window_width: 372,
-            window_height: 636,
-            card_thumb_height: 120,
+            window_width: 384,
+            window_height: 650,
+            card_thumb_height: 156,
+            max_preview_lines: 3,
             font_scale: 1.0,
             max_count: 0,
             retention_days: 0,
@@ -143,7 +168,8 @@ impl AppConfig {
     pub fn clamp(&mut self) {
         self.window_width = self.window_width.clamp(360, 1280);
         self.window_height = self.window_height.clamp(460, 1400);
-        self.card_thumb_height = self.card_thumb_height.clamp(120, 240);
+        self.card_thumb_height = self.card_thumb_height.clamp(100, 240);
+        self.max_preview_lines = self.max_preview_lines.clamp(2, 5);
         if !self.font_scale.is_finite() {
             self.font_scale = 1.0;
         }
@@ -208,10 +234,13 @@ mod tests {
         cfg.window_width = 9999;
         cfg.window_x = Some(-1200);
         cfg.window_y = Some(-40);
+        cfg.max_preview_lines = 99;
         cfg.font_scale = f32::NAN;
         cfg.paste_trigger = PasteTrigger::SingleClick;
+        cfg.ui_style = UiStyle::Fluent;
         cfg.clamp();
         assert_eq!(cfg.window_width, 1280);
+        assert_eq!(cfg.max_preview_lines, 5);
         assert!((cfg.font_scale - 1.0).abs() < 0.001);
         cfg.font_scale = 5.0;
         cfg.clamp();
@@ -219,6 +248,8 @@ mod tests {
         cfg.save(&p).unwrap();
         let loaded = AppConfig::load(&p);
         assert_eq!(loaded.paste_trigger, PasteTrigger::SingleClick);
+        assert_eq!(loaded.ui_style, UiStyle::Fluent);
+        assert_eq!(loaded.max_preview_lines, 5);
         assert_eq!(loaded.window_width, 1280);
         assert_eq!(loaded.window_x, Some(-1200));
         assert_eq!(loaded.window_y, Some(-40));

@@ -20,6 +20,9 @@ struct CliArgs {
     show_on_start: bool,
     screenshot_out: Option<PathBuf>,
     screenshot_tab: Option<String>,
+    screenshot_settings: bool,
+    theme_override: Option<ecorust::config::ThemeMode>,
+    style_override: Option<ecorust::config::UiStyle>,
 }
 
 fn parse_cli() -> CliArgs {
@@ -31,6 +34,9 @@ fn parse_cli() -> CliArgs {
         show_on_start: false,
         screenshot_out: None,
         screenshot_tab: None,
+        screenshot_settings: false,
+        theme_override: None,
+        style_override: None,
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -63,6 +69,27 @@ fn parse_cli() -> CliArgs {
             "--tab" => {
                 if let Some(v) = args.next() {
                     out.screenshot_tab = Some(v);
+                }
+            }
+            "--settings" => {
+                out.screenshot_settings = true;
+            }
+            "--theme" => {
+                if let Some(v) = args.next() {
+                    out.theme_override = match v.to_ascii_lowercase().as_str() {
+                        "light" => Some(ecorust::config::ThemeMode::Light),
+                        "dark" => Some(ecorust::config::ThemeMode::Dark),
+                        _ => None,
+                    };
+                }
+            }
+            "--style" => {
+                if let Some(v) = args.next() {
+                    out.style_override = match v.to_ascii_lowercase().as_str() {
+                        "ecopaste" => Some(ecorust::config::UiStyle::EcoPaste),
+                        "fluent" => Some(ecorust::config::UiStyle::Fluent),
+                        _ => None,
+                    };
                 }
             }
             _ => {}
@@ -152,11 +179,18 @@ fn main() {
     #[cfg(windows)]
     {
         let log_path = paths.log_path.clone();
-        let cfg = AppConfig::load(&paths.config_path);
+        let mut cfg = AppConfig::load(&paths.config_path);
+        if let Some(mode) = cli.theme_override {
+            cfg.theme = mode;
+        }
+        if let Some(style) = cli.style_override {
+            cfg.ui_style = style;
+        }
         let opts = ecorust::app::RunOptions {
             show_on_start: cli.show_on_start,
             screenshot_out: cli.screenshot_out,
             initial_tab: cli.screenshot_tab,
+            open_settings_on_start: cli.screenshot_settings,
         };
         if let Err(e) = ecorust::app::run(paths, cfg, opts) {
             let msg = format!("EcoRust 运行异常: {e}");

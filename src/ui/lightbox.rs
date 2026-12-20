@@ -234,6 +234,29 @@ impl LightboxState {
         }
     }
 
+    /// 当前是否处于 1:1 原像素缩放模式。
+    pub fn is_zoom_actual(&self) -> bool {
+        matches!(
+            self.content,
+            LightboxContent::Image {
+                actual_1_1: true,
+                ..
+            }
+        )
+    }
+
+    /// 当前是否处于「适应画布（100%）」缩放模式。
+    pub fn is_zoom_fit(&self) -> bool {
+        matches!(
+            self.content,
+            LightboxContent::Image {
+                actual_1_1: false,
+                zoom,
+                ..
+            } if (zoom - 1.0).abs() < 0.02
+        )
+    }
+
     /// 当前缩放百分比显示文案（如 `100%`）。
     pub fn zoom_label(&self) -> String {
         match &self.content {
@@ -383,10 +406,10 @@ impl LightboxLayout {
         let panel_rect = RectF::new(
             pad,
             pad,
-            (client_w - pad).max(pad + 260.0),
-            (client_h - pad).max(pad + 240.0),
+            (client_w - pad).max(pad + 280.0),
+            (client_h - pad).max(pad + 260.0),
         );
-        let toolbar_h = 40.0_f32;
+        let toolbar_h = 44.0_f32;
         let toolbar_rect = RectF::new(
             panel_rect.left,
             panel_rect.top,
@@ -394,68 +417,68 @@ impl LightboxLayout {
             panel_rect.top + toolbar_h,
         );
 
-        // 适配 372×636 紧凑窗宽与宽窗两档按钮密度，确保左侧像素尺寸与缩放倍率完整展示
-        let narrow = panel_rect.width() < 410.0;
-        let compact_img = panel_rect.width() < 520.0;
-        let compact_txt = panel_rect.width() < 430.0;
-        let btn_h = 24.0_f32;
+        // 适配 420×680 默认窗与 380×480 最小窗的现代胶囊按钮密度，保证左侧尺寸与倍率完整可读
+        let narrow = panel_rect.width() < 420.0;
+        let compact_img = panel_rect.width() < 540.0;
+        let compact_txt = panel_rect.width() < 450.0;
+        let btn_h = 28.0_f32;
         let btn_y = toolbar_rect.top + (toolbar_h - btn_h) * 0.5;
-        let gap = if narrow { 4.0_f32 } else { 5.0_f32 };
+        let gap = if narrow { 5.0_f32 } else { 6.0_f32 };
 
         // 从右向左排列顶部操作按钮，保证绝不挤占或溢出；纯文本条目隐藏重复的「纯文本复制」
         let specs: Vec<(LightboxAction, &'static str, f32, bool)> = if is_image {
             if narrow {
                 vec![
-                    (LightboxAction::Close, "关闭", 38.0, false),
-                    (LightboxAction::CopyFull, "复制", 38.0, true),
-                    (LightboxAction::RunOcr, "OCR", 38.0, false),
-                    (LightboxAction::ZoomActual, "1:1", 32.0, false),
-                    (LightboxAction::ZoomFit, "适应", 38.0, false),
+                    (LightboxAction::Close, "关闭", 44.0, false),
+                    (LightboxAction::CopyFull, "复制", 46.0, true),
+                    (LightboxAction::RunOcr, "OCR", 44.0, false),
+                    (LightboxAction::ZoomActual, "1:1", 36.0, false),
+                    (LightboxAction::ZoomFit, "适应", 44.0, false),
                 ]
             } else if compact_img {
                 vec![
-                    (LightboxAction::Close, "关闭", 44.0, false),
-                    (LightboxAction::CopyFull, "复制", 44.0, true),
-                    (LightboxAction::RunOcr, "OCR", 44.0, false),
-                    (LightboxAction::ZoomActual, "1:1", 36.0, false),
-                    (LightboxAction::ZoomFit, "适应", 42.0, false),
+                    (LightboxAction::Close, "关闭", 48.0, false),
+                    (LightboxAction::CopyFull, "复制", 50.0, true),
+                    (LightboxAction::RunOcr, "OCR", 48.0, false),
+                    (LightboxAction::ZoomActual, "1:1", 38.0, false),
+                    (LightboxAction::ZoomFit, "适应", 46.0, false),
                 ]
             } else {
                 vec![
-                    (LightboxAction::Close, "关闭", 48.0, false),
-                    (LightboxAction::CopyFull, "复制图片", 66.0, true),
-                    (LightboxAction::RunOcr, "OCR 识图", 68.0, false),
-                    (LightboxAction::ZoomActual, "1:1", 36.0, false),
-                    (LightboxAction::ZoomFit, "适应", 44.0, false),
+                    (LightboxAction::Close, "关闭", 52.0, false),
+                    (LightboxAction::CopyFull, "复制图片", 70.0, true),
+                    (LightboxAction::RunOcr, "OCR 识图", 72.0, false),
+                    (LightboxAction::ZoomActual, "1:1", 40.0, false),
+                    (LightboxAction::ZoomFit, "适应", 48.0, false),
                 ]
             }
         } else if clip_type == ClipType::Text {
             if compact_txt {
                 vec![
-                    (LightboxAction::Close, "关闭", 44.0, false),
-                    (LightboxAction::CopyFull, "复制全文", 62.0, true),
+                    (LightboxAction::Close, "关闭", 48.0, false),
+                    (LightboxAction::CopyFull, "复制全文", 68.0, true),
                 ]
             } else {
                 vec![
-                    (LightboxAction::Close, "关闭 (Esc)", 74.0, false),
-                    (LightboxAction::CopyFull, "复制全文", 68.0, true),
+                    (LightboxAction::Close, "关闭 (Esc)", 78.0, false),
+                    (LightboxAction::CopyFull, "复制全文", 72.0, true),
                 ]
             }
         } else if compact_txt {
             vec![
-                (LightboxAction::Close, "关闭", 44.0, false),
-                (LightboxAction::CopyPlain, "纯文本", 50.0, false),
-                (LightboxAction::CopyFull, "复制全文", 62.0, true),
+                (LightboxAction::Close, "关闭", 48.0, false),
+                (LightboxAction::CopyPlain, "纯文本", 56.0, false),
+                (LightboxAction::CopyFull, "复制全文", 68.0, true),
             ]
         } else {
             vec![
-                (LightboxAction::Close, "关闭 (Esc)", 74.0, false),
-                (LightboxAction::CopyPlain, "纯文本复制", 76.0, false),
-                (LightboxAction::CopyFull, "复制全文", 68.0, true),
+                (LightboxAction::Close, "关闭 (Esc)", 78.0, false),
+                (LightboxAction::CopyPlain, "纯文本复制", 80.0, false),
+                (LightboxAction::CopyFull, "复制全文", 72.0, true),
             ]
         };
 
-        let mut cursor_r = toolbar_rect.right - 10.0;
+        let mut cursor_r = toolbar_rect.right - 12.0;
         let mut buttons = Vec::with_capacity(specs.len());
         for (action, label, w, is_primary) in specs {
             let rect = RectF::from_xywh(cursor_r - w, btn_y, w, btn_h);
@@ -465,9 +488,9 @@ impl LightboxLayout {
         buttons.reverse();
 
         let info_rect = RectF::new(
-            toolbar_rect.left + 10.0,
+            toolbar_rect.left + 12.0,
             toolbar_rect.top + 4.0,
-            (cursor_r - 4.0).max(toolbar_rect.left + 40.0),
+            (cursor_r - 4.0).max(toolbar_rect.left + 44.0),
             toolbar_rect.bottom - 4.0,
         );
 
