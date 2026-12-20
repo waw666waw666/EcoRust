@@ -901,10 +901,12 @@ impl D2dRenderer {
                 }
             }
 
-            // 6. 1px 细腻外框描边
-            brush.SetColor(&p.window_border);
-            let outer = RectF::new(0.5, 0.5, metrics.width - 0.5, metrics.height - 0.5);
-            rt.DrawRoundedRectangle(&outer.to_rounded(8.0), brush, 1.0, None::<&ID2D1StrokeStyle>);
+            // 6. 深色模式下保留极细提亮外边；浅色模式直接由 Win11 DWM 柔和投影勾勒，彻底杜绝灰色选中外框感
+            if p.is_dark {
+                brush.SetColor(&p.window_border);
+                let outer = RectF::new(0.5, 0.5, metrics.width - 0.5, metrics.height - 0.5);
+                rt.DrawRoundedRectangle(&outer.to_rounded(8.0), brush, 1.0, None::<&ID2D1StrokeStyle>);
+            }
 
             rt.EndDraw(None, None)
         }
@@ -3000,10 +3002,12 @@ impl PrefRenderer {
 
             rt.PopAxisAlignedClip();
 
-            // 4. 外框 1px 细腻描边
-            brush.SetColor(&p.window_border);
-            let outer = RectF::new(0.5, 0.5, layout.width - 0.5, layout.height - 0.5);
-            rt.DrawRoundedRectangle(&outer.to_rounded(8.0), brush, 1.0, None::<&ID2D1StrokeStyle>);
+            // 4. 深色模式下保留极细提亮外边；浅色模式由 DWM 投影自然界定，消除灰色外框
+            if p.is_dark {
+                brush.SetColor(&p.window_border);
+                let outer = RectF::new(0.5, 0.5, layout.width - 0.5, layout.height - 0.5);
+                rt.DrawRoundedRectangle(&outer.to_rounded(8.0), brush, 1.0, None::<&ID2D1StrokeStyle>);
+            }
 
             rt.EndDraw(None, None)
         }

@@ -16,8 +16,9 @@ use windows::{
         Foundation::{BOOL, COLORREF, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::{
             Dwm::{
-                DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE,
-                DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE,
+                DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
+                DWMWA_CLOAK, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+                DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE,
             },
             Gdi::{
                 BeginPaint, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush,
@@ -67,14 +68,15 @@ use windows::{
                 HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_TOPMOST, IDC_ARROW,
                 IDC_HAND, IDC_IBEAM, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED,
                 MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MINMAXINFO, MSG,
-                SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SWP_SHOWWINDOW,
+                SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
                 SW_HIDE, SW_SHOW, SW_SHOWNORMAL, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
                 WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED,
                 WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY,
                 WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETFONT, WM_GETMINMAXINFO,
                 WM_HOTKEY, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
                 WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-                WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP,
+                WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
+                WM_NCPAINT, WM_PAINT, WM_RBUTTONUP,
                 WM_SETCURSOR, WM_SETFOCUS, WM_SETFONT, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_CHILD,
                 WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
                 WS_VISIBLE,
@@ -1217,14 +1219,20 @@ impl AppWindow {
         self.pref_hwnd.set(pref_hwnd);
 
         let win_ptr: *const AppWindow = self;
+        set_window_cloaked(pref_hwnd, true);
         unsafe {
             SetWindowLongPtrW(pref_hwnd, GWLP_USERDATA, win_ptr as isize);
             let _ = ShowWindow(pref_hwnd, SW_SHOW);
         }
+        // 在隐身（Cloak）态下先同步绘完首帧再显影，彻底消除弹出瞬间的白屏闪烁
+        self.paint_pref_window();
+        unsafe {
+            let _ = ValidateRect(pref_hwnd, None);
+        }
+        set_window_cloaked(pref_hwnd, false);
         force_foreground_window(pref_hwnd);
         unsafe {
             let _ = SetFocus(pref_hwnd);
-            let _ = InvalidateRect(pref_hwnd, None, false);
         }
     }
 
@@ -1762,6 +1770,8 @@ impl AppWindow {
             (x, y, w, h, focus_search)
         };
 
+        // 零闪白显影：先在 DWM Cloak 隐身态定位、显示并同步绘完完整首帧，再一次性取消隐身
+        set_window_cloaked(self.hwnd, true);
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
@@ -1770,14 +1780,32 @@ impl AppWindow {
                 y,
                 w,
                 h,
-                SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                SWP_NOACTIVATE,
             );
             let _ = ShowWindow(self.hwnd, SW_SHOW);
         }
-        // 确保无论热键、托盘还是 --show 唤醒，主浮窗 100% 获得真实前台激活态
-        force_foreground_window(self.hwnd);
 
         self.sync_child_edits();
+        let needs_thumbs = if let Ok(mut app) = self.state.try_borrow_mut() {
+            app.paint_now()
+        } else {
+            false
+        };
+        if needs_thumbs {
+            if let Ok(mut app) = self.state.try_borrow_mut() {
+                if app.visible {
+                    app.request_visible_thumbs();
+                }
+            }
+        }
+        unsafe {
+            let _ = ValidateRect(self.hwnd, None);
+            let _ = UpdateWindow(self.search_edit);
+        }
+        set_window_cloaked(self.hwnd, false);
+
+        // 确保无论热键、托盘还是 --show 唤醒，主浮窗 100% 获得真实前台激活态
+        force_foreground_window(self.hwnd);
         unsafe {
             if focus_search {
                 let _ = SetFocus(self.search_edit);
@@ -1788,7 +1816,6 @@ impl AppWindow {
                 SetTimer(self.hwnd, TIMER_FOCUS_GUARD, 120, None);
             }
         }
-        self.invalidate();
     }
 
     fn hide_window(&self) {
@@ -1816,7 +1843,7 @@ impl AppWindow {
         unsafe {
             let _ = KillTimer(self.hwnd, TIMER_TOAST);
             let _ = ShowWindow(self.hwnd, SW_HIDE);
-            SetTimer(self.hwnd, TIMER_IDLE_RECLAIM, 3000, None);
+            SetTimer(self.hwnd, TIMER_IDLE_RECLAIM, 30_000, None);
         }
     }
 
@@ -3050,13 +3077,12 @@ impl AppWindow {
                         if let Ok(mut guard) = self.state.try_borrow_mut() {
                             let app = &mut *guard;
                             if !app.visible {
-                                app.renderer.drop_target();
-                                app.pixel_cache.clear();
+                                // 保留轻量 ~1MB 软件 D2D 目标、150 条截断首屏列表与至多 6 张热缩略图（<=4MB），
+                                // 既保证 Alt+V 秒开零闪白，又回收大块滚动图片与 SQLite 页缓存并压缩工作集。
+                                app.renderer.clear_lightbox_bitmap();
+                                app.pixel_cache.trim_to(6, 4 * 1024 * 1024);
                                 app.in_flight_thumbs.clear();
                                 app.thumb_generation = app.thumb_generation.wrapping_add(1);
-                                app.state.items.clear();
-                                app.state.items.shrink_to_fit();
-                                app.dirty_data = true;
                                 app.db.checkpoint_passive();
                                 clipboard::trim_working_set();
                             }
@@ -3148,6 +3174,13 @@ unsafe extern "system" fn main_wnd_proc(
     if msg == WM_NCCALCSIZE && wparam.0 != 0 {
         return LRESULT(0);
     }
+    if msg == WM_NCACTIVATE {
+        // 拦截 WS_THICKFRAME 激活时的经典灰色非客户区外框重绘
+        return LRESULT(1);
+    }
+    if msg == WM_NCPAINT {
+        return LRESULT(0);
+    }
     if msg == WM_ERASEBKGND {
         return LRESULT(1);
     }
@@ -3168,6 +3201,12 @@ unsafe extern "system" fn pref_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     if msg == WM_NCCALCSIZE && wparam.0 != 0 {
+        return LRESULT(0);
+    }
+    if msg == WM_NCACTIVATE {
+        return LRESULT(1);
+    }
+    if msg == WM_NCPAINT {
         return LRESULT(0);
     }
     if msg == WM_ERASEBKGND {
@@ -3692,8 +3731,9 @@ fn load_app_icon(hinst: HINSTANCE) -> HICON {
     }
 }
 
-/// 启用 Win11 圆角 + 深浅沉浸模式 + `DwmExtendFrameIntoClientArea` 真·四周立体桌面阴影。
+/// 启用 Win11 圆角 + 深浅沉浸模式 + 禁用系统灰色外框（保留柔和 DWM 四周立体阴影）。
 fn apply_dwm_attributes(hwnd: HWND, is_dark: bool) {
+    const DWMWA_COLOR_NONE_RAW: u32 = 0xFFFF_FFFE;
     unsafe {
         let pref: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(
@@ -3709,6 +3749,12 @@ fn apply_dwm_attributes(hwnd: HWND, is_dark: bool) {
             (&dark_val as *const i32).cast(),
             size_of::<i32>() as u32,
         );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            (&DWMWA_COLOR_NONE_RAW as *const u32).cast(),
+            size_of::<u32>() as u32,
+        );
         let margins = MARGINS {
             cxLeftWidth: 0,
             cxRightWidth: 0,
@@ -3716,6 +3762,19 @@ fn apply_dwm_attributes(hwnd: HWND, is_dark: bool) {
             cyBottomHeight: 1,
         };
         let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+    }
+}
+
+/// 切换 DWM 窗口隐身（Cloak），用于在窗口绘制完完整首帧之前防止桌面合成器露出白屏。
+fn set_window_cloaked(hwnd: HWND, cloaked: bool) {
+    let val: u32 = if cloaked { 1 } else { 0 };
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAK,
+            (&val as *const u32).cast(),
+            size_of::<u32>() as u32,
+        );
     }
 }
 

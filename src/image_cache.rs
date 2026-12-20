@@ -894,6 +894,24 @@ impl PixelLruCache {
         self.total_bytes = 0;
     }
 
+    /// 按最近使用顺序收缩缓存至给定条目与字节上限（用于隐藏待机时仅保留首屏热缩略图，兼顾低内存与秒开零闪白）。
+    pub fn trim_to(&mut self, keep_entries: usize, keep_bytes: usize) {
+        while self.entries.len() > keep_entries || self.total_bytes > keep_bytes {
+            let oldest_key = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(k, _)| k.clone());
+            if let Some(k) = oldest_key {
+                if let Some(removed) = self.entries.remove(&k) {
+                    self.total_bytes = self.total_bytes.saturating_sub(removed.pixels.bgra.len());
+                }
+            } else {
+                break;
+            }
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }
