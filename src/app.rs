@@ -733,14 +733,20 @@ impl AppState {
         let filter = ListFilter {
             tab: self.state.tab,
             query: self.state.query.clone(),
-            limit,
+            limit: limit + 1,
             offset: 0,
         };
-        if let Ok(items) = self.db.query_list(&filter) {
+        if let Ok(mut items) = self.db.query_list(&filter) {
+            let has_more = items.len() > limit;
+            if has_more {
+                items.truncate(limit);
+            }
+            self.state.total_filtered = if has_more {
+                items.len() + 1
+            } else {
+                items.len()
+            };
             self.state.items = items;
-        }
-        if let Ok(cnt) = self.db.count_filtered(self.state.tab, &self.state.query) {
-            self.state.total_filtered = cnt;
         }
         if refresh_counts {
             if let Ok(counts) = self.db.group_counts() {
@@ -769,11 +775,20 @@ impl AppState {
         let filter = ListFilter {
             tab: self.state.tab,
             query: self.state.query.clone(),
-            limit: PAGE_STEP,
+            limit: PAGE_STEP + 1,
             offset: self.state.items.len(),
         };
-        if let Ok(more) = self.db.query_list(&filter) {
+        if let Ok(mut more) = self.db.query_list(&filter) {
+            let has_more = more.len() > PAGE_STEP;
+            if has_more {
+                more.truncate(PAGE_STEP);
+            }
             self.state.items.extend(more);
+            self.state.total_filtered = if has_more {
+                self.state.items.len() + 1
+            } else {
+                self.state.items.len()
+            };
         }
         self.state.loading_more = false;
         if self.visible {
@@ -1163,7 +1178,12 @@ impl AppWindow {
         // Win11 真·立体桌面阴影 + 圆角 + 深浅主题同步
         apply_dwm_attributes(pref_hwnd, is_dark);
 
-        let Ok(renderer) = PrefRenderer::new(font_scale) else {
+        let renderer_res = self
+            .state
+            .try_borrow()
+            .map_err(|_| "获取主渲染器工厂失败".to_string())
+            .and_then(|app| app.renderer.create_pref_renderer(font_scale));
+        let Ok(renderer) = renderer_res else {
             unsafe {
                 let _ = DestroyWindow(pref_hwnd);
             }

@@ -237,21 +237,38 @@ impl HistoryDb {
 
         let mut sql = String::with_capacity(512);
         let mut bind_values: Vec<Value> = Vec::new();
+        let mut append_tail_limit = true;
 
         match plan {
             SearchPlan::None => {
-                sql.push_str("SELECT ");
-                sql.push_str(LIST_SELECT_COLUMNS);
-                sql.push_str(" FROM history h");
-                if let Some(pred) = tab_pred {
-                    sql.push_str(" WHERE ");
-                    sql.push_str(pred);
+                if filter.offset > 0 {
+                    // 深分页使用覆盖索引延迟回表，避免扫描被 OFFSET 跳过的完整大字段页
+                    sql.push_str("SELECT ");
+                    sql.push_str(LIST_SELECT_COLUMNS);
+                    sql.push_str(" FROM history h INNER JOIN (SELECT rowid AS rid FROM history h");
+                    if let Some(pred) = tab_pred {
+                        sql.push_str(" WHERE ");
+                        sql.push_str(pred);
+                    }
+                    sql.push_str(" ORDER BY h.createTime DESC, h.rowid DESC LIMIT ?1 OFFSET ?2) sub ON h.rowid = sub.rid ORDER BY h.createTime DESC, h.rowid DESC");
+                    bind_values.push(Value::Integer(filter.limit as i64));
+                    bind_values.push(Value::Integer(filter.offset as i64));
+                    append_tail_limit = false;
+                } else {
+                    sql.push_str("SELECT ");
+                    sql.push_str(LIST_SELECT_COLUMNS);
+                    sql.push_str(" FROM history h");
+                    if let Some(pred) = tab_pred {
+                        sql.push_str(" WHERE ");
+                        sql.push_str(pred);
+                    }
                 }
             }
             SearchPlan::Fts(fts_expr) => {
+                // 直接通过整数 rowid 连接（ensure_fts_synced 保证 1:1 严格对齐），免读 FTS 内容页与 TEXT 二级索引
                 sql.push_str("SELECT ");
                 sql.push_str(LIST_SELECT_COLUMNS);
-                sql.push_str(" FROM history_fts INNER JOIN history h ON h.id = history_fts.item_id WHERE history_fts MATCH ?1");
+                sql.push_str(" FROM history_fts INNER JOIN history h ON h.rowid = history_fts.rowid WHERE history_fts MATCH ?1");
                 bind_values.push(Value::Text(fts_expr));
                 if let Some(pred) = tab_pred {
                     sql.push_str(" AND ");
@@ -259,24 +276,27 @@ impl HistoryDb {
                 }
             }
             SearchPlan::Like(patterns) => {
+                // 1–2 字符短查询按 createTime DESC 覆盖索引顺序扫描 history 并早停，免全表扫描排序
                 sql.push_str("SELECT ");
                 sql.push_str(LIST_SELECT_COLUMNS);
-                sql.push_str(" FROM history_fts f INNER JOIN history h ON h.id = f.item_id WHERE ");
-                append_like_clauses(&mut sql, &patterns, &mut bind_values);
+                sql.push_str(" FROM history h WHERE ");
                 if let Some(pred) = tab_pred {
-                    sql.push_str(" AND ");
                     sql.push_str(pred);
+                    sql.push_str(" AND ");
                 }
+                append_history_like_clauses(&mut sql, &patterns, &mut bind_values);
             }
         }
 
-        let limit_idx = bind_values.len() + 1;
-        let offset_idx = bind_values.len() + 2;
-        sql.push_str(&format!(
-            " ORDER BY h.createTime DESC, h.rowid DESC LIMIT ?{limit_idx} OFFSET ?{offset_idx}"
-        ));
-        bind_values.push(Value::Integer(filter.limit as i64));
-        bind_values.push(Value::Integer(filter.offset as i64));
+        if append_tail_limit {
+            let limit_idx = bind_values.len() + 1;
+            let offset_idx = bind_values.len() + 2;
+            sql.push_str(&format!(
+                " ORDER BY h.createTime DESC, h.rowid DESC LIMIT ?{limit_idx} OFFSET ?{offset_idx}"
+            ));
+            bind_values.push(Value::Integer(filter.limit as i64));
+            bind_values.push(Value::Integer(filter.offset as i64));
+        }
 
         let mut stmt = conn
             .prepare(&sql)
@@ -310,19 +330,23 @@ impl HistoryDb {
                 }
             }
             SearchPlan::Fts(fts_expr) => {
-                sql.push_str("SELECT COUNT(*) FROM history_fts INNER JOIN history h ON h.id = history_fts.item_id WHERE history_fts MATCH ?1");
                 bind_values.push(Value::Text(fts_expr));
                 if let Some(pred) = tab_pred {
-                    sql.push_str(" AND ");
+                    sql.push_str("SELECT COUNT(*) FROM history_fts INNER JOIN history h ON h.rowid = history_fts.rowid WHERE history_fts MATCH ?1 AND ");
                     sql.push_str(pred);
+                } else {
+                    sql.push_str("SELECT COUNT(*) FROM history_fts WHERE history_fts MATCH ?1");
                 }
             }
             SearchPlan::Like(patterns) => {
-                sql.push_str("SELECT COUNT(*) FROM history_fts f INNER JOIN history h ON h.id = f.item_id WHERE ");
-                append_like_clauses(&mut sql, &patterns, &mut bind_values);
                 if let Some(pred) = tab_pred {
+                    sql.push_str("SELECT COUNT(*) FROM history_fts f INNER JOIN history h ON h.rowid = f.rowid WHERE ");
+                    append_like_clauses(&mut sql, &patterns, &mut bind_values);
                     sql.push_str(" AND ");
                     sql.push_str(pred);
+                } else {
+                    sql.push_str("SELECT COUNT(*) FROM history_fts f WHERE ");
+                    append_like_clauses(&mut sql, &patterns, &mut bind_values);
                 }
             }
         }
@@ -1035,6 +1059,25 @@ fn append_like_clauses(sql: &mut String, patterns: &[String], bind_values: &mut 
         bind_values.push(Value::Text(pat.clone()));
         sql.push_str(&format!(
             "(f.search_text LIKE ?{p} ESCAPE '\\' OR f.note_text LIKE ?{p} ESCAPE '\\')"
+        ));
+    }
+}
+
+fn append_history_like_clauses(
+    sql: &mut String,
+    patterns: &[String],
+    bind_values: &mut Vec<Value>,
+) {
+    for (i, pat) in patterns.iter().enumerate() {
+        if i > 0 {
+            sql.push_str(" AND ");
+        }
+        let p = bind_values.len() + 1;
+        bind_values.push(Value::Text(pat.clone()));
+        sql.push_str(&format!(
+            "((CASE WHEN coalesce(h.search, '') != '' THEN h.search \
+              WHEN coalesce(h.type, 'text') IN ('text', 'files') THEN coalesce(h.value, '') \
+              ELSE '' END) LIKE ?{p} ESCAPE '\\' OR coalesce(h.note, '') LIKE ?{p} ESCAPE '\\')"
         ));
     }
 }

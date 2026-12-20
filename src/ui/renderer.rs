@@ -29,7 +29,7 @@ use windows::{
                 D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT,
                 D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LAYER_OPTIONS_NONE, D2D1_LAYER_PARAMETERS,
                 D2D1_LINE_JOIN_ROUND, D2D1_PRESENT_OPTIONS_NONE, D2D1_QUADRATIC_BEZIER_SEGMENT,
-                D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                 D2D1_RENDER_TARGET_USAGE_NONE, D2D1_STROKE_STYLE_PROPERTIES,
                 D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
             },
@@ -427,7 +427,7 @@ unsafe fn create_hwnd_target(
     dpi: u32,
 ) -> Result<(ID2D1HwndRenderTarget, ID2D1SolidColorBrush), String> {
     let rt_props = D2D1_RENDER_TARGET_PROPERTIES {
-        r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
         pixelFormat: D2D1_PIXEL_FORMAT {
             format: DXGI_FORMAT_B8G8R8A8_UNORM,
             alphaMode: D2D1_ALPHA_MODE_IGNORE,
@@ -511,6 +511,16 @@ impl D2dRenderer {
                 }
             }
         }
+    }
+
+    /// 复用主渲染器已有的 Direct2D / DirectWrite 工厂创建独立偏好设置渲染器，
+    /// 彻底避免每次打开偏好设置重复创建工厂导致的显存池翻倍与内核句柄泄漏。
+    pub fn create_pref_renderer(&self, font_scale: f32) -> Result<PrefRenderer, String> {
+        PrefRenderer::from_factories(
+            self.d2d_factory.clone(),
+            self.dwrite_factory.clone(),
+            font_scale,
+        )
     }
 
     /// 窗口尺寸或 DPI 变化时调整交换链大小。
@@ -2481,6 +2491,16 @@ impl PrefRenderer {
                     .map_err(|e| format!("Pref D2D1CreateFactory 失败: {e}"))?;
             let dwrite_factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)
                 .map_err(|e| format!("Pref DWriteCreateFactory 失败: {e}"))?;
+            Self::from_factories(d2d_factory, dwrite_factory, font_scale)
+        }
+    }
+
+    pub fn from_factories(
+        d2d_factory: ID2D1Factory,
+        dwrite_factory: IDWriteFactory,
+        font_scale: f32,
+    ) -> Result<Self, String> {
+        unsafe {
             let stroke_round = create_round_stroke(&d2d_factory)?;
             let formats = TextFormats::build(&dwrite_factory, font_scale.clamp(0.9, 1.15))?;
             Ok(Self {
