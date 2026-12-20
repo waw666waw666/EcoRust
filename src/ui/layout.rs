@@ -13,7 +13,7 @@ use crate::{
 use super::{lightbox::LightboxAction, ContextMenuAction};
 
 pub const OUTER_PAD_X: f32 = 12.0;
-pub const SEARCH_Y: f32 = 12.0;
+pub const SEARCH_Y: f32 = 24.0;
 pub const SEARCH_H_ECOPASTE: f32 = 32.0;
 pub const SEARCH_H_FLUENT: f32 = 34.0;
 pub const SEARCH_RADIUS_ECOPASTE: f32 = 7.0;
@@ -31,6 +31,7 @@ pub const CARD_PAD_BOTTOM: f32 = 9.0;
 pub const CARD_HEADER_H: f32 = 20.0;
 pub const NOTE_ROW_H: f32 = 20.0;
 pub const RESIZE_BORDER_DIP: f32 = 6.0;
+pub const TOP_RESIZE_BORDER_DIP: f32 = 4.0;
 pub const LIST_RIGHT_RESIZE_BORDER_DIP: f32 = 3.0;
 
 /// 轻量 DIP 矩形。
@@ -359,7 +360,10 @@ impl LayoutMetrics {
 
     /// 判断坐标是否落在可拖拽移动窗口的顶部空白区域（避开搜索框、页签与 2 枚工具按钮）。
     pub fn is_in_drag_area(&self, x: f32, y: f32) -> bool {
-        if y < RESIZE_BORDER_DIP || x < RESIZE_BORDER_DIP || x > self.width - RESIZE_BORDER_DIP {
+        if y < TOP_RESIZE_BORDER_DIP
+            || x < RESIZE_BORDER_DIP
+            || x > self.width - RESIZE_BORDER_DIP
+        {
             return false;
         }
         if y < SEARCH_Y {
@@ -1034,8 +1038,12 @@ mod tests {
         assert!((STATUS_H - 0.0).abs() < 0.01);
         assert!((m_eco.search_rect.height() - 32.0).abs() < 0.01);
         assert!((m_eco.search_radius - 7.0).abs() < 0.01);
-        assert!((m_eco.tab_row_y - 54.0).abs() < 0.01);
-        assert!((m_eco.list_rect.top - 90.0).abs() < 0.01);
+        assert!((m_eco.tab_row_y - 66.0).abs() < 0.01);
+        assert!((m_eco.list_rect.top - 102.0).abs() < 0.01);
+        assert!(!m_eco.is_in_drag_area(192.0, 2.0));
+        assert!(m_eco.is_in_drag_area(192.0, 6.0));
+        assert!(m_eco.is_in_drag_area(192.0, 22.0));
+        assert!(!m_eco.is_in_drag_area(192.0, m_eco.search_rect.center_y()));
         assert!((m_eco.pin_btn_rect.width() - 28.0).abs() < 0.01);
         assert!((m_eco.settings_btn_rect.width() - 28.0).abs() < 0.01);
         assert!(m_eco.segment_track_rect.right < m_eco.pin_btn_rect.left);

@@ -819,6 +819,22 @@ impl D2dRenderer {
             rt.BeginDraw();
             rt.Clear(Some(&p.window_bg));
 
+            // 0. 顶部极简拖拽把手条（扩大后的 20 DIP 拖拽区视觉锚点）
+            let grip_w = 36.0_f32;
+            let grip_h = 3.5_f32;
+            let grip_rect = RectF::from_xywh(
+                (metrics.width - grip_w) * 0.5,
+                (metrics.search_rect.top - grip_h) * 0.5,
+                grip_w,
+                grip_h,
+            );
+            brush.SetColor(&if p.is_dark {
+                rgba(0x94, 0xA3, 0xB8, 0.28)
+            } else {
+                rgba(0x94, 0xA3, 0xB8, 0.42)
+            });
+            rt.FillRoundedRectangle(&grip_rect.to_rounded(grip_h * 0.5), brush);
+
             // 1. 顶部搜索框
             self.draw_search_bar(rt, brush, &metrics, state, p);
 

@@ -95,7 +95,10 @@ use crate::{
     ocr,
     theme::ThemePalette,
     ui::{
-        layout::{compute_modal_layout, RectF, LIST_RIGHT_RESIZE_BORDER_DIP, RESIZE_BORDER_DIP},
+        layout::{
+            compute_modal_layout, RectF, LIST_RIGHT_RESIZE_BORDER_DIP, RESIZE_BORDER_DIP,
+            TOP_RESIZE_BORDER_DIP,
+        },
         lightbox::LightboxState,
         renderer::{D2dRenderer, PrefRenderer},
         settings_ui::{PrefAction, PrefPage, PrefState, PREF_WIN_H, PREF_WIN_W},
@@ -2616,7 +2619,7 @@ impl AppWindow {
 
                 let on_l = x < b;
                 let on_r = x > w - right_b;
-                let on_t = y < b;
+                let on_t = y < TOP_RESIZE_BORDER_DIP;
                 let on_b = y > h - b;
 
                 let hit = match (on_l, on_r, on_t, on_b) {
