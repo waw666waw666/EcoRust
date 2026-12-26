@@ -1,17 +1,35 @@
-# EcoRust
+<h1 align="center">EcoRust</h1>
 
-**A blazing-fast, tiny-footprint native Windows clipboard manager.** Press `Alt+V` to summon it, search, preview and paste — in one Rust process, with zero WebView2.
+<p align="center">
+  <strong>A blazing-fast, tiny-footprint native Windows clipboard manager.</strong><br>
+  Press <code>Alt+V</code> to summon it, search, preview and paste — in one Rust process, with zero WebView2.
+</p>
 
-[![License](https://img.shields.io/badge/License-Apache_2.0-22272e?style=flat-square)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/waw666waw666/EcoRust?style=flat-square&color=4F6EF7)](https://github.com/waw666waw666/EcoRust/releases/latest)
-[![Platform](https://img.shields.io/badge/Windows_10%2F11_x64-0078D4?style=flat-square&logo=windows11&logoColor=white)](#)
-[![Rust](https://img.shields.io/badge/Rust-2021-E43717?style=flat-square&logo=rust&logoColor=white)](#)
-[![Native](https://img.shields.io/badge/Native_Rust_%2F_Direct2D-111827?style=flat-square)](#)
-[![Build](https://github.com/waw666waw666/EcoRust/actions/workflows/build.yml/badge.svg)](https://github.com/waw666waw666/EcoRust/actions/workflows/build.yml)
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-22272e?style=flat-square" alt="License"></a>
+  <a href="https://github.com/waw666waw666/EcoRust/releases/latest"><img src="https://img.shields.io/github/v/release/waw666waw666/EcoRust?style=flat-square&amp;color=4F6EF7" alt="Release"></a>
+  <img src="https://img.shields.io/badge/Windows_10%2F11_x64-0078D4?style=flat-square&amp;logo=windows11&amp;logoColor=white" alt="Platform">
+  <img src="https://img.shields.io/badge/Rust-2021-E43717?style=flat-square&amp;logo=rust&amp;logoColor=white" alt="Rust">
+  <img src="https://img.shields.io/badge/Native_Rust_%2F_Direct2D-111827?style=flat-square" alt="Native Rust">
+  <a href="https://github.com/waw666waw666/EcoRust/actions/workflows/build.yml"><img src="https://github.com/waw666waw666/EcoRust/actions/workflows/build.yml/badge.svg" alt="Build"></a>
+</p>
 
-[简体中文](README.md) | [English](README_EN.md)
+<p align="center">
+  <a href="README.md">简体中文</a> |
+  <a href="README_EN.md">English</a>
+</p>
 
-![EcoRust main window](assets/screenshots/ecorust-main-demo.png)
+<p align="center">
+  <img src="assets/screenshots/ecorust-main-demo.png" alt="EcoRust main window" width="380">
+</p>
+
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#project-layout">Project layout</a> ·
+  <a href="#license-and-third-party-notices">License</a>
+</p>
 
 ---
 
