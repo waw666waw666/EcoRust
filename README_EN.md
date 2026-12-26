@@ -3,9 +3,11 @@
 **A blazing-fast, tiny-footprint native Windows clipboard manager.** Press `Alt+V` to summon it, search, preview and paste — in one Rust process, with zero WebView2.
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-22272e?style=flat-square)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/waw666waw666/EcoRust?style=flat-square&color=4F6EF7)](https://github.com/waw666waw666/EcoRust/releases/latest)
 [![Platform](https://img.shields.io/badge/Windows_10%2F11_x64-0078D4?style=flat-square&logo=windows11&logoColor=white)](#)
 [![Rust](https://img.shields.io/badge/Rust-2021-E43717?style=flat-square&logo=rust&logoColor=white)](#)
 [![Native](https://img.shields.io/badge/Native_Rust_%2F_Direct2D-111827?style=flat-square)](#)
+[![Build](https://github.com/waw666waw666/EcoRust/actions/workflows/build.yml/badge.svg)](https://github.com/waw666waw666/EcoRust/actions/workflows/build.yml)
 
 [简体中文](README.md) | [English](README_EN.md)
 
@@ -13,11 +15,11 @@
 
 ---
 
-## Origin and Acknowledgements
+## Origin and acknowledgements
 
 EcoRust is an independently implemented native Windows clipboard manager. **All code is written from scratch in Rust**, calling Win32, Direct2D, DirectWrite, WIC and SQLite FTS5 directly — no WebView2, Electron or Tauri.
 
-Its product shape and interaction habits are inspired by [ayangweb/EcoPaste](https://github.com/ayangweb/EcoPaste) `v0.5.0` (Apache-2.0), and it is compatible with the `EcoPaste.db` data format so existing history can be imported read-only. This project **contains no source code or visual assets from EcoPaste** and is **not affiliated with or endorsed by** the EcoPaste project; see [NOTICE](NOTICE) for the full acknowledgement.
+Its product shape and interaction habits are inspired by [ayangweb/EcoPaste](https://github.com/ayangweb/EcoPaste) `v0.5.0` (Apache-2.0), and it is compatible with the `EcoPaste.db` data format so existing history can be imported read-only. This project **contains no source code or visual assets from EcoPaste** and is **not affiliated with or endorsed by** the EcoPaste project; see [NOTICE](NOTICE) for the acknowledgement.
 
 ---
 
@@ -31,18 +33,18 @@ Its product shape and interaction habits are inspired by [ayangweb/EcoPaste](htt
 
 ---
 
-## Data comparison: EcoPaste 0.5.0 vs EcoRust 0.1.0
+## Data comparison
 
 | Metric | EcoPaste 0.5.0 (original) | EcoRust 0.1.0 (this project) |
 | --- | --- | --- |
 | Architecture | Tauri + WebView2, multiple processes | **Single-process Rust + Win32 + Direct2D, zero WebView2** |
-| Memory (snapshot) | 9 related processes (incl. `msedgewebview2.exe`): **991–1040 MB** private total | Hidden standby **11.04 MB** private (0.28 MB working set)<br>Open panel **30.19 MB** private / 32.21 MB working set |
+| Memory (snapshot) | 9 related processes (incl. `msedgewebview2.exe`): **991–1040 MB** private total | Hidden standby **11.04 MB** private (0.28 MB working set); open panel **30.19 MB** private / 32.21 MB working set |
 | Memory (re-check, 2026-12-24) | — | Hidden **27.44 MB** private / 3.02 MB working set |
 | Distribution size | Not measured | Single exe, about **1.9 MB** |
 | Open 13,514-row history | Not measured | **53.4 ms** |
 | Chinese search (3 / 4 chars) | Not measured | P50 **1.32 ms / 1.15 ms** |
 | Pagination / group counts | Not measured | P50 **0.76–0.99 ms / 0.78 ms** |
-| Long English token search | Not measured | P50 **21–97 ms** (weak spot, see Limitations) |
+| Long English token search | Not measured | P50 **21–97 ms** (see Limitations) |
 | Data compatibility | Native `EcoPaste.db` | **100% compatible**; 13,514 rows + 3,142 images (766.3 MB) imported read-only in testing, source untouched |
 
 > **Measurement notes**: EcoPaste figures are from a same-machine snapshot on 2026-12-19/20 (private memory of nine related processes). EcoRust figures come from a single-process measurement on the same machine (after the 3-second hidden-window reclaim / open panel / re-check on 2026-12-24) and a live query stress test against a 13,514-row history. These are **not controlled head-to-head benchmarks**; they only illustrate the order-of-magnitude difference and are not a performance guarantee.
@@ -59,7 +61,7 @@ Its product shape and interaction habits are inspired by [ayangweb/EcoPaste](htt
 | Preview | `Space` opens a high-resolution image / full-text preview for the selected item, with wheel zoom and drag pan; `Esc`/`Space` closes |
 | Paste | Default: single click copies, double click pastes; switchable to single-click paste; `Enter` pastes the selection, `Shift+Enter` pastes plain text |
 | OCR | Local Chinese/English OCR via `Windows.Media.Ocr`; toggleable |
-| History | Keep forever by default (`max_count = 0`, `retention_days = 0`); configurable count/day limits; auto-sort; favorites; notes; delete confirmation |
+| History | Keep forever by default; configurable count/day limits; auto-sort; favorites; notes; delete confirmation |
 | Appearance | Light / Dark / System; EcoPaste and Fluent UI styles; font scale 85%–135%; window position and size remembered |
 | Import | Compatible with EcoPaste 0.5.0 `EcoPaste.db`; `--import-ecopaste <data-dir>` read-only import with optional recency ratio; atomic image copy |
 | Portable & private | Data under `<exe>\data\` by default, override with `--data-dir`; no networking code; error-only log |
@@ -102,7 +104,7 @@ Quit any running EcoRust first, then run (point the path at the EcoPaste data di
 
 Default: `<folder of ecorust.exe>\data\`
 
-```
+```text
 data/
 ├── EcoPaste.db     # history (EcoPaste schema + FTS5 index)
 ├── images/         # original images
@@ -160,31 +162,59 @@ cargo build --release --locked --bin ecorust
 
 ---
 
-## Architecture
+## Project layout
 
+```text
+EcoRust/
+├── .github/workflows/build.yml
+├── assets/
+│   ├── ecorust.ico
+│   ├── ecorust.manifest
+│   ├── ecorust.rc
+│   └── screenshots/
+├── examples/
+│   └── stress_probe.rs
+├── src/
+│   ├── ui/
+│   │   ├── layout.rs
+│   │   ├── lightbox.rs
+│   │   ├── mod.rs
+│   │   ├── renderer.rs
+│   │   └── settings_ui.rs
+│   ├── app.rs
+│   ├── autostart.rs
+│   ├── clipboard.rs
+│   ├── config.rs
+│   ├── db.rs
+│   ├── image_cache.rs
+│   ├── importer.rs
+│   ├── lib.rs
+│   ├── main.rs
+│   ├── model.rs
+│   ├── ocr.rs
+│   └── theme.rs
+├── .gitignore
+├── build.ps1
+├── build.rs
+├── Cargo.toml
+├── Cargo.lock
+├── CHANGELOG.md
+├── LICENSE
+├── NOTICE
+├── THIRD-PARTY-NOTICES.txt
+├── README.md
+└── README_EN.md
 ```
-Alt+V ──▶ app.rs (main window / hotkey / tray / event loop)
-             │
-             ├─▶ ui/mod.rs (state machine · keyboard & mouse · hit testing)
-             │       └─▶ ui/layout.rs (virtual list · card layout)
-             │               └─▶ ui/renderer.rs (Direct2D · DirectWrite)
-             │
-             ├─▶ db.rs (SQLite + FTS5: history / history_fts / history_dedup)
-             ├─▶ image_cache.rs (WIC thumbnails + bounded LRU)
-             ├─▶ ocr.rs (Windows.Media.Ocr, local)
-             └─▶ clipboard.rs (clipboard listener · SendInput paste)
 
-Clipboard change ──▶ clipboard.rs ──▶ db.rs ──▶ reload list
-EcoPaste.db ──▶ importer.rs (read-only) ──▶ db.rs
-```
+Core module responsibilities:
 
 | Module | Responsibility |
 | --- | --- |
 | `src/main.rs` | CLI parsing, single instance, import mode, GUI start |
 | `src/app.rs` | Win32 main window, global hotkey, tray, event loop, preference window lifecycle |
-| `src/ui/` | Direct2D rendering, virtual list, state machine, image/text preview, settings UI |
+| `src/ui/` | Direct2D rendering, virtual list, state machine, preview, settings UI |
 | `src/db.rs` | `history` schema compatibility, FTS5 `trigram` index, paging, favorites, dedup |
-| `src/importer.rs` | Read-only `EcoPaste.db` import (`immutable=1` / read-only WAL fallback), atomic image copy |
+| `src/importer.rs` | Read-only `EcoPaste.db` import, atomic image copy |
 | `src/clipboard.rs` | Clipboard listener with self-loop prevention, paste key injection |
 | `src/image_cache.rs` | WIC thumbnails, disk cache, in-memory LRU |
 | `src/ocr.rs` | Windows native OCR wrapper |
@@ -194,7 +224,7 @@ EcoPaste.db ──▶ importer.rs (read-only) ──▶ db.rs
 
 ---
 
-## Data and Privacy
+## Data and privacy
 
 - **No network**: no HTTP client dependency, no network requests, no telemetry.
 - **Local first**: history, images, thumbnails and settings stay in the local `data/` directory.
@@ -208,15 +238,15 @@ EcoPaste.db ──▶ importer.rs (read-only) ──▶ db.rs
 
 - Windows 10/11 x64 only.
 - Deliberately a "lite" edition: no floating ball, batch management, dual-pane grouping or cloud sync from EcoPaste.
-- Long English token search is noticeably slower than short Chinese terms (P50 about 21–97 ms on a 13,514-row database); further optimization is welcome.
-- Tests use demo data and do not cover every real-world corpus.
+- Long English token search is slower than short Chinese terms (P50 about 21–97 ms on a 13,514-row database); further optimization is welcome.
+- Screenshots and test data do not cover every real-world corpus.
 
 ---
 
-## License and Third-Party Notices
+## License and third-party notices
 
 Licensed under the **Apache License 2.0**; see [LICENSE](LICENSE).
 
 - Interaction inspiration: [ayangweb/EcoPaste](https://github.com/ayangweb/EcoPaste) `v0.5.0` (Apache-2.0). No source code or visual assets are included; see [NOTICE](NOTICE).
-- Rust dependencies (`windows`, `rusqlite`, `serde`, `toml`, `uuid`, etc.) keep their own licenses; see [Cargo.lock](Cargo.lock).
+- Third-party Rust dependencies and bundled SQLite licenses/notices are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt); full dependency resolution is in [Cargo.lock](Cargo.lock).
 - Not affiliated with the EcoPaste project.
