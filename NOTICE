@@ -1,0 +1,15 @@
+EcoRust
+Copyright 2026 waw666waw666
+
+This product is an independent Rust implementation of a native Windows clipboard
+manager. Its interaction model and visual layout are inspired by EcoPaste v0.5.0
+(https://github.com/ayangweb/EcoPaste, Copyright EcoPaste contributors,
+Apache-2.0), and it is compatible with the EcoPaste.db data format. No source
+code or visual assets from EcoPaste are included in this repository.
+
+This project is not affiliated with, endorsed by, or sponsored by the EcoPaste
+project or its maintainers.
+
+Third-party Rust crates and bundled SQLite are used under their respective
+licenses; see THIRD-PARTY-NOTICES.txt in this repository/distribution for the
+package list and the original license and notice texts.

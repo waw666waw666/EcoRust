@@ -598,7 +598,7 @@ mod tests {
         assert_eq!(detect_subtype("#你好"), "");
         assert_eq!(detect_subtype("#你好12"), "");
         assert_eq!(parse_hex_color("#前端"), None);
-        assert_eq!(detect_subtype(r"D:\Softwares\EcoRust\ecorust.exe"), "path");
+        assert_eq!(detect_subtype(r"C:\Tools\EcoRust\ecorust.exe"), "path");
         assert_eq!(detect_subtype("普通中文剪贴板内容"), "");
     }
 

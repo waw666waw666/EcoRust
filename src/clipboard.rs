@@ -984,16 +984,16 @@ mod tests {
     #[test]
     fn explorer_arg_avoids_trailing_backslash_escape_bug() {
         assert_eq!(
-            format_explorer_arg(Path::new(r"D:\Softwares\EcoRust\")).as_deref(),
-            Some(r#"/select,"D:\Softwares\EcoRust""#)
+            format_explorer_arg(Path::new(r"C:\Tools\EcoRust\")).as_deref(),
+            Some(r#"/select,"C:\Tools\EcoRust""#)
         );
         assert_eq!(
-            format_explorer_arg(Path::new(r"D:\Softwares\EcoRust\ecorust.exe")).as_deref(),
-            Some(r#"/select,"D:\Softwares\EcoRust\ecorust.exe""#)
+            format_explorer_arg(Path::new(r"C:\Tools\EcoRust\ecorust.exe")).as_deref(),
+            Some(r#"/select,"C:\Tools\EcoRust\ecorust.exe""#)
         );
         assert_eq!(
-            format_explorer_arg(Path::new(r"\\?\D:\Softwares\EcoRust\")).as_deref(),
-            Some(r#"/select,"D:\Softwares\EcoRust""#)
+            format_explorer_arg(Path::new(r"\\?\C:\Tools\EcoRust\")).as_deref(),
+            Some(r#"/select,"C:\Tools\EcoRust""#)
         );
         assert_eq!(
             format_explorer_arg(Path::new(r"C:\")).as_deref(),

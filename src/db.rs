@@ -1691,7 +1691,7 @@ mod tests {
             "\"\"\"",
             "-foo --bar",
             "a/b:c.d@e",
-            r"D:\Softwares\EcoRust",
+            r"C:\Tools\EcoRust",
             "***:::",
         ] {
             let _ = db

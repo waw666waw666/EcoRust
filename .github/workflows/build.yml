@@ -1,0 +1,75 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Test, build and package (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run tests
+        run: cargo test --lib --bins --locked
+
+      - name: Build release
+        run: cargo build --release --locked --bin ecorust
+
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/EcoRust/assets/screenshots | Out-Null
+          Copy-Item target/release/ecorust.exe dist/EcoRust/
+          Copy-Item README.md, README_EN.md, LICENSE, NOTICE, THIRD-PARTY-NOTICES.txt, Cargo.lock dist/EcoRust/
+          Copy-Item assets/screenshots/ecorust-main-demo.png, assets/screenshots/main-light.png, assets/screenshots/main-dark.png, assets/screenshots/image-tab.png, assets/screenshots/ecorust-settings-clipboard.png dist/EcoRust/assets/screenshots/
+          Compress-Archive -Path dist/EcoRust/* -DestinationPath dist/EcoRust-win-x64.zip -Force
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: EcoRust-win-x64
+          path: dist/EcoRust-win-x64.zip
+
+  publish:
+    name: Publish GitHub release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: EcoRust-win-x64
+          path: dist
+
+      - name: Rename release package
+        run: |
+          cd dist
+          pkg="EcoRust-${GITHUB_REF_NAME#v}-win-x64.zip"
+          mv EcoRust-win-x64.zip "$pkg"
+          sha256sum "$pkg" > SHA256SUMS.txt
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/EcoRust-*-win-x64.zip
+            dist/SHA256SUMS.txt

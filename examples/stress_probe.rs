@@ -2,9 +2,10 @@
 
 use std::{
     fs,
+    io::Write,
     mem::size_of,
     path::{Path, PathBuf},
-    time::Instant,
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use ecorust::{
@@ -216,11 +217,90 @@ fn run_query_suite(db: &HistoryDb, label: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn copy_real_db_isolated(src_dir: &Path, tmp_dir: &Path) -> Result<PathBuf, String> {
-    if tmp_dir.exists() {
-        let _ = fs::remove_dir_all(tmp_dir);
+struct OwnedTempDir {
+    path: PathBuf,
+    marker: String,
+    cleanup_armed: bool,
+}
+
+impl OwnedTempDir {
+    fn create() -> Result<Self, String> {
+        let base = std::env::temp_dir();
+        let pid = std::process::id();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        for attempt in 0..16u32 {
+            let path = base.join(format!("ecorust_stress_tmp_{pid}_{nanos}_{attempt}"));
+            match fs::create_dir(&path) {
+                Ok(()) => {
+                    return Ok(Self {
+                        path,
+                        marker: format!("ecorust_stress_owner_{pid}_{nanos}_{attempt}"),
+                        cleanup_armed: false,
+                    })
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("创建独立压测临时目录 {} 失败: {e}", path.display())),
+            }
+        }
+        Err("无法创建独立的压测临时目录（路径冲突）".to_string())
     }
-    fs::create_dir_all(tmp_dir).map_err(|e| format!("创建压测目录失败: {e}"))?;
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn arm_after_validation(&mut self) -> Result<(), String> {
+        let marker_path = self.path.join(".ecorust_stress_owner");
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&marker_path)
+            .map_err(|e| format!("写入临时目录归属标记失败: {e}"))?;
+        writeln!(file, "{}", self.marker)
+            .map_err(|e| format!("写入临时目录归属标记失败: {e}"))?;
+        let _ = file.sync_all();
+        self.cleanup_armed = true;
+        Ok(())
+    }
+}
+
+impl Drop for OwnedTempDir {
+    fn drop(&mut self) {
+        if !self.cleanup_armed {
+            return;
+        }
+        let meta = match fs::symlink_metadata(&self.path) {
+            Ok(m) => m,
+            Err(_) => return,
+        };
+        if !meta.is_dir() || meta.file_type().is_symlink() {
+            return;
+        }
+        let marker_path = self.path.join(".ecorust_stress_owner");
+        match fs::read_to_string(&marker_path) {
+            Ok(marker) if marker.trim() == self.marker => {}
+            _ => return,
+        }
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn copy_real_db_isolated(src_dir: &Path, tmp_dir: &Path) -> Result<PathBuf, String> {
+    let meta = fs::symlink_metadata(tmp_dir)
+        .map_err(|e| format!("检查压测临时目录 {} 失败: {e}", tmp_dir.display()))?;
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return Err(format!("压测临时目录 {} 不是本次运行新建的普通目录，拒绝继续", tmp_dir.display()));
+    }
+    if fs::read_dir(tmp_dir)
+        .map_err(|e| format!("读取压测临时目录 {} 失败: {e}", tmp_dir.display()))?
+        .next()
+        .is_some()
+    {
+        return Err(format!("压测临时目录 {} 非空或归属不明，拒绝覆盖或删除既有内容", tmp_dir.display()));
+    }
     let src_db = src_dir.join("EcoPaste.db");
     let dst_db = tmp_dir.join("EcoPaste.db");
     fs::copy(&src_db, &dst_db)
@@ -253,9 +333,13 @@ fn run_all() -> Result<(), String> {
 }
 
 fn run_inner() -> Result<(), String> {
-    let real_data_dir = PathBuf::from(r"D:\Softwares\EcoRust\data");
+    // 指向包含 EcoPaste.db/images 的数据目录；默认使用当前目录下的 data。
+    let real_data_dir = std::env::var_os("ECORUST_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("data"));
     let real_images_dir = real_data_dir.join("images");
-    let tmp_dir = PathBuf::from(r"D:\Softwares\EcoRust\_stress_tmp");
+    let mut owned_tmp = OwnedTempDir::create()?;
+    let tmp_dir = owned_tmp.path().to_path_buf();
     let tmp_thumbs_dir = tmp_dir.join("thumbs");
 
     println!("=========================================================================");
@@ -267,6 +351,7 @@ fn run_inner() -> Result<(), String> {
     print_metrics("T0_PROCESS_START", sample_metrics());
 
     let stress_db_path = copy_real_db_isolated(&real_data_dir, &tmp_dir)?;
+    owned_tmp.arm_after_validation()?;
     let t_open = Instant::now();
     let db = HistoryDb::open(&stress_db_path)?;
     let open_ms = t_open.elapsed().as_secs_f64() * 1000.0;
@@ -830,7 +915,7 @@ fn run_inner() -> Result<(), String> {
         let _ = DestroyWindow(pref_hwnd);
         let _ = DestroyWindow(main_hwnd);
     }
-    let _ = fs::remove_dir_all(&tmp_dir);
+    // 仅在校验成功且归属标记有效时清理临时目录；否则保留，不递归删除。
     print_metrics("FINAL_CLEANUP", sample_metrics());
     println!("\nALL_STRESS_PHASES_PASSED");
     Ok(())

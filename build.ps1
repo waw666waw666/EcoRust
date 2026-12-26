@@ -1,11 +1,14 @@
-﻿param(
+param(
     [ValidateSet("check", "test", "release", "deploy")]
     [string]$Mode = "check",
-    [string]$DeployDir = "D:\Softwares\EcoRust"
+    [string]$DeployDir = ""
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
+if ([string]::IsNullOrWhiteSpace($DeployDir)) {
+    $DeployDir = Join-Path $repoRoot "dist\EcoRust"
+}
 
 # 自动探测 Windows SDK x64 rc.exe
 $sdkRoot = "C:\Program Files (x86)\Windows Kits\10\bin"
